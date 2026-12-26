@@ -1,6 +1,7 @@
 """Regressions observed on refactoring at fabe54e."""
 import pytest
 
+from mlcourse import runs
 from mlcourse.server import Service
 from mlcourse.storage import Store
 
@@ -24,9 +25,9 @@ def test_draft_isolation(tmp_path):
 
 
 def finish(service,job):
-    """Wait past the 60-second limit of a lab program. A busy host may start Python slowly."""
+    """Wait past the time limit of a program. A busy host may start Python slowly."""
     worker=service.jobs.items[job['id']]['worker']
-    worker.join(75)
+    worker.join(runs.TIME_LIMIT+15)
     assert not worker.is_alive(),'The program is still running'
 
 
@@ -258,6 +259,26 @@ def test_independent_examples_cover_catalog():
     for section,key in zip(sections,UNITS):
         assert section.startswith(key+' · '+UNITS[key]['title']+'\n')
         assert re.search(r'<summary>Проверить рассуждение</summary>\s*\S',section)
+
+
+@pytest.mark.parametrize('unit',['01.02','P.01'])
+def test_lessons_and_labs_share_the_time_limit(tmp_path,monkeypatch,unit):
+    limits=[]
+    class Timer(runs.threading.Timer):
+        def __init__(self,seconds,function):
+            limits.append(seconds)
+            super().__init__(1,function)
+    monkeypatch.setattr(runs.threading,'Timer',Timer)
+    service=Service(tmp_path)
+    try:
+        a=service.store.attempt(unit)
+        job=service.jobs.start(unit,a['id'],'while True: pass',attempt=a)
+        finish(service,job)
+        assert limits==[60]
+        assert service.jobs.public(job['id'])['status']=='timeout'
+        assert service.store.attempt(unit)['phase']==0
+    finally:
+        service.jobs.close()
 
 
 def test_update_waits_for_durable_result_and_cancel_does_not_pass(tmp_path):

@@ -72,7 +72,7 @@ def do_run(s,b,item,src=None,check=True):
     req=dict(b,slot=sel['prep']['slot'])
     f=s.api('save',dict(req,text=src or solution(item),hash=sel['source']['hash']))
     job=s.api('run',dict(req,hash=f['hash'],checking=check))
-    end=time.monotonic()+40
+    end=time.monotonic()+75
     while job['status']=='running' and time.monotonic()<end:
         time.sleep(.04)
         job=s.api('job',dict(req,job=job['id']))

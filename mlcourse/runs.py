@@ -14,6 +14,10 @@ import uuid
 from . import process_tree
 from .journal_schema import exception_name
 
+# Seconds for one program. On a slow computer, the first import of scikit-learn
+# alone can take more than 20. The Windows installer waits 65 for a running program.
+TIME_LIMIT = 60
+
 
 def _plots(folder):
     if not folder.is_dir():
@@ -69,7 +73,7 @@ class Jobs:
             if p.poll() is None:
                 item['reason']='timeout'
                 process_tree.stop(p)
-        timer=threading.Timer(60 if item['unit'].startswith('P.') else 20,timeout)
+        timer=threading.Timer(TIME_LIMIT,timeout)
         timer.daemon=True
         timer.start()
         try:

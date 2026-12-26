@@ -25,12 +25,12 @@ def expected(key, display, stage):
     return float(REF["reference"](key, **params)[stage])
 
 
-def run(jobs, key, code, check="", label=None):
+def run(jobs, key, code, check=""):
     r = jobs.start(key, 1, code, check)
     while r["status"] == "running":
         time.sleep(0.035)
         r = jobs.public(r["id"])
-    assert r["status"] == "ok", (label or key, r["status"], r["output"][-800:])
+    assert r["status"] == "ok", (key, r["status"], r["output"][-800:])
     return r["output"].strip()
 
 
@@ -97,8 +97,6 @@ def check():
         jobs = Jobs(home)
         try:
             # Small batches share interpreter startup, never the examples' globals.
-            # They run under the 60-second limit of a lab. On a busy host, importing
-            # scikit-learn alone can take longer than the 20 seconds given to a lesson.
             for i in range(0, len(rows), 16):
                 batch = rows[i : i + 16]
                 source = "import contextlib,io,json\n"
@@ -107,7 +105,7 @@ def check():
     exec({text!r},{{'__name__':'__main__'}})
 print(json.dumps(buf.getvalue().strip()))
 """
-                lines = run(jobs, "P.01", source, label=batch[0][0]).splitlines()
+                lines = run(jobs, batch[0][0][:5], source).splitlines()
                 assert len(lines) == len(batch), (i, lines)
                 for line, (label, _, want) in zip(lines, batch):
                     assert same(json.loads(line), want), (label, line, want)
