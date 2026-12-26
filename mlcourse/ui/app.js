@@ -2056,6 +2056,15 @@ function reportBody(data){
  ${attempts}${casesHtml}${pins}`
 }
 const sessionResults=new Map(),caseDrafts=new Map(),caseOrder=new Map()
+let caseGeneration=0
+function mergeCaseRuns(runs){
+ // A quiz snapshot and a comparison may arrive out of commit order.
+ const entries=new Map((course.caseRuns||[]).map(r=>[r.id,r]))
+ for(const r of runs)entries.set(r.id,r)
+ course.caseRuns=[...entries.values()].sort((a,b)=>b.id-a.id)
+ // The learner may have reopened the data page while the request was pending.
+ $('#caseScope')?.dispatchEvent(new Event('change'))
+}
 const caseDraftKey='mlcourse.case-drafts.v1'
 function caseHistory(name){
  const last=course.caseRuns.find(r=>r.type==='check'&&r.name===name)
@@ -2219,6 +2228,7 @@ $('#options').onclick=async()=>{
    const r=await api('reset',{confirm:word})
    configureJournal(r.journal,true)
    course.progress={};course.prepCounts={};course.caseRuns=[];course.diagnostic=null
+   caseGeneration++
    caseDrafts.clear()
    try{sessionStorage.removeItem(caseDraftKey)}catch{}
    sessionResults.clear();views.clear();lastRead=null
@@ -2423,7 +2433,8 @@ function failureStudy(){
    <li>Выполните сравнения из таблицы на тех же пяти блоках. Стоимость равна FP + c × FN, где c — цена одного пропуска. Сопоставьте стоимость с долей верных ответов.</li>
    <li>Скачайте заготовку и допишите вывод. В неё войдут последние результаты для каждой строки с открытия этой страницы. После ухода со страницы останется общая история запусков.</li></ol>
    <div id="studyRows"></div><div class="row"><button id="studySave" disabled>Скачать заготовку отчёта</button><span id="studyCount" role="status"></span></div>
-   <p class="compact">Чтобы вернуться к вопросам по набору, сверните мини-проект.</p>`
+   <p class="compact" id="studyDraft" hidden>Есть непроверенный черновик. Сверните мини-проект, чтобы проверить или сбросить ответы.</p>
+   <p class="compact" id="studyReturn">Чтобы вернуться к вопросам по набору, сверните мини-проект.</p>`
  function render(){
    box.hidden=$('#dataset').value!=='ai4i'
    if(box.hidden)return
@@ -2542,6 +2553,10 @@ function applied(initialCase=null){
       `input[name="case_q_${q.id}"]:checked`:`[data-case-q="${q.id}"]`)?.value??'']))
     const showDraft=()=>{
       const dirty=caseDrafts.has(k)
+      if(k==='ai4i'){
+        $('#studyDraft').hidden=!dirty
+        $('#studyReturn').hidden=dirty
+      }
       $('#caseDraft').hidden=$('#caseDiscard').hidden=!dirty
       for(const el of quiz.querySelectorAll('[id^=caseWhy_],#caseCheckStatus'))el.hidden=dirty
     }
@@ -2549,14 +2564,15 @@ function applied(initialCase=null){
     quiz.oninput=()=>{saveCaseDraft(k,read());showDraft()}
     $('#caseDiscard').onclick=()=>{saveCaseDraft(k,null);draw()}
     $('#caseCheckBtn').onclick=async()=>{
-      const answers=read()
+      const answers=read(),generation=caseGeneration
       const controls=quiz.querySelectorAll('input,button')
       controls.forEach(el=>el.disabled=true)
       let res
       try{res=await api('case_check',{name:k,answers})}
       catch(error){toast(error.message);return}
       finally{controls.forEach(el=>el.disabled=false)}
-      if(res.caseRuns)course.caseRuns=res.caseRuns
+      if(generation!==caseGeneration)return
+      if(res.caseRuns)mergeCaseRuns(res.caseRuns)
       // The learner may have changed datasets or typed a new answer in a
       // redrawn form while the service was committing this check.
       saveCaseDraft(k,caseDrafts.get(k))
@@ -2600,18 +2616,18 @@ function applied(initialCase=null){
     const numbers=all('.knobs label:not([hidden]) input')
     if(!numbers.every(el=>el.value&&el.reportValidity()))return toast('Проверьте параметры.')
     const args={name,kind,split,depth:+$('#depth').value,threshold:+$('#cutoff').value,cost:+$('#penalty').value}
-    const currentJob=$('#caseJob'),button=$('#estimate')
+    const currentJob=$('#caseJob'),button=$('#estimate'),generation=caseGeneration
     button.disabled=true;currentJob.textContent='Обучаем пять моделей на CPU…'
     try{
        const r=await api('case',args)
+       if(generation!==caseGeneration)return
+       sessionResults.set(r.runId,r)
+       mergeCaseRuns([{id:r.runId,created:Math.floor(Date.now()/1000),type:'compare',name,kind,split,params:args,metrics:r.metrics}])
        if(!currentJob.isConnected)return
        const title=course.cases[name][0],desc=methods[kind]+(kind==='tree'?' · '+args.depth:'')
        const source=course.sources[r.source]
        currentJob.textContent='Готово. Для следующего сравнения измените один параметр.'
-       sessionResults.set(r.runId,r)
        study.record(args,r.metrics)
-       course.caseRuns=[{id:r.runId,created:Math.floor(Date.now()/1000),type:'compare',name,kind,split,params:args,metrics:r.metrics},...(course.caseRuns||[])]
-       renderHistory()
        if($('#dataset').value!==name||$('#estimator').value!==kind||
           (name==='ai4i'&&(args.threshold!==+$('#cutoff').value||args.cost!==+$('#penalty').value))||
           (kind==='tree'&&args.depth!==+$('#depth').value)||

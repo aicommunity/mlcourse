@@ -1,5 +1,6 @@
 """Rehearse the optional AI4I project on a disposable profile, without learner data."""
 import argparse
+import json
 from pathlib import Path
 from tools.student import visit
 
@@ -80,6 +81,42 @@ def project(page, origin, output=None):
     assert page.is_disabled('#studySave')
     assert '0 из 5' in page.inner_text('#studyCount')
     assert not page.is_disabled('#caseSave')
+    # Hold a committed response while the learner leaves and reopens the data page.
+    page.click('#failureStudy summary')
+    page.fill('[data-case-q="q1"]','17')
+    page.click('#failureStudy summary')
+    assert not page.is_visible('.caseQuestion')
+    assert page.is_visible('#studyDraft')
+    page.click('#failureStudy summary')
+    assert page.input_value('[data-case-q="q1"]')=='17'
+    page.click('#caseDiscard')
+    page.select_option('#estimator','const')
+    page.evaluate("""() => {
+        const fetch=window.fetch
+        window.fetch=async (...args)=>{
+            const response=await fetch.apply(window,args)
+            if(args[0]==='/api/case'){
+                window.fetch=fetch
+                await new Promise(resolve=>{window.resumeComparison=resolve})
+            }
+            return response
+        }
+    }""")
+    page.click('#estimate')
+    page.wait_for_function('() => !!window.resumeComparison')
+    page.goto(origin+'#home')
+    page.wait_for_selector('.hero')
+    page.goto(origin+'#cases/ai4i')
+    page.select_option('#caseScope','session')
+    assert page.is_disabled('#caseSave')
+    page.evaluate('window.resumeComparison()')
+    page.wait_for_selector('#caseSave:enabled',timeout=10000)
+    assert not page.is_visible('#caseResult .matrix')
+    with page.expect_download() as downloaded:
+        page.click('#caseSave')
+    runs=json.loads(downloaded.value.path().read_text('utf8'))['runs']
+    assert len(runs)==1 and runs[0]['result']['runId']==runs[0]['id']
+    print('AI4I OK: draft, away and back during comparison, session JSON', flush=True)
     print('AI4I OK: 5 conditions, stale result, repeat, switch, report, reload', flush=True)
 
 

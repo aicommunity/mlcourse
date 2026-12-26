@@ -408,7 +408,7 @@ table.plain th,table.plain td{white-space:normal;overflow-wrap:break-word}
 .caseQuiz{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 #failureStudy{margin:16px 0;padding:14px 16px;border:1px solid var(--line);border-radius:10px}
 #failureStudy li{margin:.5em 0}
-#failureStudy[open]:not([hidden]) + #caseInfo .caseQuiz:has(#caseDraft[hidden]){display:none}
+#failureStudy[open]:not([hidden]) + #caseInfo .caseQuiz{display:none}
 #studyRows td:nth-child(6){font-weight:650}
 #studyRows th,#studyRows td{font-variant-numeric:tabular-nums}
 #studyCount{font-size:.92em;color:var(--muted)}
