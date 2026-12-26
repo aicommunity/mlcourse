@@ -103,6 +103,8 @@ def parse_observation(row):
             raise SheetError("Самостоятельное исправление требует solved=1 и hint=none.")
         if corrected == 0 and solved == 1 and hint == "none":
             raise SheetError("Исправление без помощи отметьте как self_corrected=1.")
+        if corrected == 0 and solved != 0 and hint in ("", "none"):
+            raise SheetError("Без известного итога или подтверждённой помощи оставьте self_corrected пустым.")
     difficulty = tuple(row["difficulty"].split("|")) if row["difficulty"] else ()
     if difficulty != ("none",) and (len(set(difficulty)) != len(difficulty)
                                     or any(code not in DIFFICULTIES for code in difficulty)):
@@ -113,6 +115,7 @@ def parse_observation(row):
 
 def read_sheet(path, participants):
     records, prefix = {}, None
+    intervals = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = csv.reader(stream, delimiter=";", strict=True)
         if tuple(next(rows, ())) != FIELDS:
@@ -135,7 +138,11 @@ def read_sheet(path, participants):
                 key = (person, task, wave)
                 if key in records:
                     raise SheetError("Повтор участника, задачи и встречи. Оставьте одну строку.")
-                records[key] = parse_observation(row)
+                observation = parse_observation(row)
+                if wave == "followup" and observation.days is not None:
+                    if intervals.setdefault(person, observation.days) != observation.days:
+                        raise SheetError("У одного участника указаны разные интервалы между встречами.")
+                records[key] = observation
             except SheetError as exc:
                 raise SheetError(f"Строка {rows.line_num}. {exc}") from exc
     if not prefix:
@@ -264,7 +271,7 @@ def paired_tables(records, people):
         *table(["Задача", "Пар / план", "0→0", "0→1", "1→0", "1→1", "Решено повторно",
                 "Снова решено", "Снова без помощи"], results),
         "Причины отсутствия пары учитываются один раз, по первому подходящему столбцу слева.", "",
-        *table(["Задача", "Нет первой встречи", "Нет повтора", "Нет интервала",
+        *table(["Задача", "Нет первого наблюдения задачи", "Нет повторного наблюдения", "Нет интервала",
                 "Вне 7–14 дней", "Неизвестен итог"], missing),
     ]
 

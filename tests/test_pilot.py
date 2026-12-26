@@ -85,7 +85,7 @@ def test_transfers_match_person_and_task_with_inclusive_dates(tmp_path):
         rows.append(observation(person, solved=start, hint="none"))
         rows.insert(0, observation(person, wave="followup", days=days, solved=end,
                                    hint="concept" if i == 1 else "none"))
-    rows.append(observation("P03", "LAB", "followup", days=9, solved=1))
+    rows.append(observation("P03", "LAB", "followup", days=10, solved=1))
     rows.append(observation("P07", "LAB", solved=1))
     text = pilot.report(sheet(tmp_path, rows), 8)
     pairs = text.split("## Новый вариант")[1]
@@ -93,6 +93,23 @@ def test_transfers_match_person_and_task_with_inclusive_dates(tmp_path):
     assert "| MATRIX | 0 | 0 | 1 | 2 | 1 |" in pairs
     assert "| LAB | 0/8 | 0 | 0 | 0 | 0 | — | — | — |" in pairs
     assert "| LAB | 7 | 1 | 0 | 0 | 0 |" in pairs
+
+
+def test_one_followup_per_person_without_imputing_missing_interval(tmp_path):
+    rows = [observation(task="X02", wave="followup", days=7, solved=1),
+            observation(task="XPAIR", wave="followup", days=15, solved=1)]
+    with pytest.raises(pilot.SheetError, match="разные интервалы"):
+        pilot.report(sheet(tmp_path, rows), 5)
+    rows[1]["days"] = ""
+    records, _ = pilot.read_sheet(sheet(tmp_path, rows), 5)
+    assert records["P01", "XPAIR", "followup"].days is None
+
+
+def test_interrupted_attempt_is_not_a_failed_self_correction(tmp_path):
+    rows = [observation(first=0, hint="none"), observation("P02", first=0, self_corrected=0, hint="python")]
+    records, _ = pilot.read_sheet(sheet(tmp_path, rows), 5)
+    assert records["P01", "MATRIX", "first"].self_corrected is None
+    assert records["P02", "MATRIX", "first"].self_corrected == 0
 
 
 def test_repeated_difficulty_requires_different_people(tmp_path):
@@ -140,6 +157,8 @@ def test_missing_help_and_single_time_measurement(tmp_path):
     {"first": 0, "solved": 1, "hint": "solution", "self_corrected": 1},
     {"first": 0, "solved": 1, "hint": "none", "self_corrected": 0},
     {"first": 0, "solved": 0, "hint": "none", "self_corrected": 1},
+    {"first": 0, "self_corrected": 0, "hint": "none"},
+    {"first": 0, "self_corrected": 0, "solved": 1},
 ])
 def test_invalid_observations_are_not_silently_reported(tmp_path, changes):
     path = sheet(tmp_path, [observation(**{"minutes": 5, **changes})])
