@@ -91,7 +91,7 @@ def check(browser_name):
         with store.db() as db:
             db.execute("UPDATE attempts SET seed=? WHERE id=?", (seed, with_attempt['id']))
         store.save_diagnostic(0, 1, '00.03', {'d': 'DiagMarker'})
-        store.record_case('check', 'robot2', answers={'q1': 'CaseMarker'}, verdict=[False])
+        server.service.api('case_check',dict(name='robot2',answers={'q1':'CaseMarker'}))
         for name in ['robot2','robot2','ai4i']:
             store.record_case('compare', name, 'tree', 'random', {'depth': 3},
                               {'Контроль': .45, 'Обучение': .6, 'Macro-F1': .35})

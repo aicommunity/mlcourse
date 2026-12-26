@@ -74,15 +74,16 @@ def test_api_calls_and_errors_are_journaled(server, tmp_path, monkeypatch):
     assert crash['code'] == 'ZeroDivisionError' and 'msg' not in crash
 
 
-def test_check_keeps_verdicts_but_not_answers(tmp_path):
+@pytest.mark.parametrize(('value','outcome'), [('123456789','wrong'),('12345.6789','invalid')])
+def test_check_keeps_verdicts_but_not_answers(tmp_path, value, outcome):
     s = Service(tmp_path)
     s.journal.configure('full')
     a = s.api('open', {'unit': '01.03'})['attempt']
-    answers = {'0': '12345.6789', '1': '', '2': ''}
+    answers = {'0': value, '1': '', '2': ''}
     s.api('check', dict(unit='01.03', aid=a['id'], answers=answers, choices=choices.correct('01.03', a['seed'])))
     checks = [r for r in records(tmp_path) if r['kind'] == 'assessment']
-    assert [r['outcome'] for r in checks] == ['wrong','skipped','skipped','correct','correct']
-    assert '12345' not in json.dumps(records(tmp_path), ensure_ascii=False)
+    assert [r['outcome'] for r in checks] == [outcome,'skipped','skipped','correct','correct']
+    assert value not in json.dumps(records(tmp_path), ensure_ascii=False)
 
 
 def test_client_batch(tmp_path):

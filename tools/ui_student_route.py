@@ -39,7 +39,7 @@ def solve(p, k, seed):
                 '()=>document.querySelector("#console").textContent.includes("Готово")', timeout=65000
             )
         else:
-            p.fill("#answer" + str(j), f"{number:.5f}".replace(".", ","))
+            p.fill("#answer" + str(j), f"{number:.12g}".replace(".", ","))
     picks = p.evaluate(
         """async answers=>{
        const {inline}=await import('/app.js')

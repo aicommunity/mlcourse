@@ -74,7 +74,10 @@ namespace MLCourse.Setup
             {
                 if (!string.IsNullOrEmpty(s.Options.Source)) locations.Add(Path.GetFullPath(s.Options.Source));
                 if (old!=null) locations.Add(Path.Combine(old.RuntimeDir,"wheels"));
-                locations.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MLCourse","wheels"));
+                // A local-links run owns its cache and never reads the learner's packages.
+                locations.Add(s.Options.LocalLinks
+                    ? Path.Combine(r.ProgramDir,"test-cache","wheels")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MLCourse","wheels"));
             }
             var entries=File.ReadAllLines(Path.Combine(dir,"wheels.sha256"));
             int remaining=0;
@@ -90,7 +93,7 @@ namespace MLCourse.Setup
             if (remaining==0) return;
             if (!s.IsLite) throw new InvalidDataException("Комплект Offline неполный или повреждён.");
             Python(r.Python,dir,s.Log,cancel,"-m","pip","--isolated","--disable-pip-version-check","download",
-                "--dest","wheels","--only-binary=:all:","--require-hashes","--no-input",
+                "--dest","wheels","--only-binary=:all:","--require-hashes","--no-input","--no-cache-dir",
                 "--index-url","https://pypi.org/simple","-r","requirements.lock");
             foreach(string entry in entries)
             {

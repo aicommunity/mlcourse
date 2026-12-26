@@ -36,6 +36,82 @@ def test_edge_reports():
         lab_reports.validate("P.09", {**valid_summary("P.09"), "errors3": 1})
 
 
+@pytest.mark.parametrize("unit,changes", [
+    ("P.01", {"rows": 0}), ("P.01", {"mean": 2.01}), ("P.01", {"letters": 7}),
+    ("P.02", {"train": 1, "k": 1}), ("P.02", {"train": 140}),
+    ("P.02", {"folds": 151}), ("P.02", {"folds": "5.0000000000000000001"}),
+    ("P.02", {"k": "0e999999999999999999999"}),
+    ("P.03", {"c1": "1,0"}), ("P.03", {"norm1": -1}),
+    ("P.04", {"shapes": "80×64 и 60×63"}), ("P.04", {"gamma": 0}),
+    ("P.05", {"nodes1": 5}), ("P.05", {"depth2": 3}), ("P.05", {"nodes2": 301, "depth2": 10}),
+    ("P.06", {"queries": 1, "changed": 2}),
+    ("P.07", {"method3": " dbscan "}), ("P.07", {"ari1": -.51}),
+    ("P.08", {"method1": "Ridge"}), ("P.08", {"mse2": -1}),
+    ("P.09", {"tau2": 0}), ("P.09", {"accepted2": 3}), ("P.09", {"errors2": 2}),
+    ("P.09", {"tau3": 1, "accepted3": 1}),
+    ("P.10", {"error": 0}), ("P.10", {"error": .5}), ("P.10", {"total": .9}),
+    ("P.11", {"delta": .001}), ("P.11", {"index": "0"}), ("P.11", {"xor": "0 1 1 2"}),
+    ("P.12", {"h": 9}), ("P.12", {"w": 3}), ("P.12", {"folds": 1798}),
+])
+def test_linked_report_constraints(unit, changes):
+    with pytest.raises(ValueError, match=" — "):
+        lab_reports.validate(unit, {**valid_summary(unit), **changes})
+
+
+def test_iris_all_admissible_fold_counts():
+    form = valid_summary("P.02")
+    for folds in range(2, 151):
+        # Assign row numbers round-robin. The largest held-out group leaves the smallest train.
+        sizes = [len(range(i, 150, folds)) for i in range(folds)]
+        train = sum(sizes)-max(sizes)
+        candidate = dict(form, folds=folds, train=train, k=train)
+        assert lab_reports.validate("P.02", candidate) == candidate
+        for incorrect in (dict(train=train-1, k=1), dict(train=train+1), dict(k=train+1)):
+            with pytest.raises(ValueError):
+                lab_reports.validate("P.02", {**candidate, **incorrect})
+
+
+def test_iris_drafts_and_final_report_after_restart(tmp_path):
+    from mlcourse.server import Service
+    from test_learning import BODIES, run
+
+    unit = "P.02"
+    s = Service(tmp_path)
+    try:
+        opened = s.api("open", dict(unit=unit))
+        base = dict(unit=unit, aid=opened["attempt"]["id"])
+        good = valid_summary(unit)
+        bad = dict(good, train=1, k=1)
+        note = "Для одних и тех же пяти блоков Iris сравнил равные голоса и взвешивание по расстоянию."
+        reflection = dict(base, note=note, summary=good)
+        for version, form in enumerate(({}, bad)):
+            change = dict(base, owner=opened["owner"], version=version, draft=dict(summary=form))
+            assert s.api("draft", change)["version"] == version+1
+        with pytest.raises(ValueError):
+            s.api("reflection", reflection)
+        source = s.api("source", base)["text"].replace("return None", BODIES[1])
+        assert run(s, base, source)["passed"]
+        for form in (bad, dict(good, train=140)):
+            with pytest.raises(ValueError, match="обучающей части"):
+                s.api("reflection", dict(reflection, summary=form))
+        assert s.store.progress()[unit] == 2
+    finally:
+        s.jobs.close()
+    s = Service(tmp_path)
+    try:
+        assert s.api("open", dict(unit=unit))["draft"]["summary"] == bad
+        assert s.store.progress()[unit] == 2
+        assert s.api("reflection", reflection)["phase"] == 3
+    finally:
+        s.jobs.close()
+    s = Service(tmp_path)
+    try:
+        assert s.store.progress()[unit] == 3
+        assert s.api("open", dict(unit=unit))["attempt"]["answers"]["summary"] == good
+    finally:
+        s.jobs.close()
+
+
 def test_labelled_p09_example(capsys):
     source = code("P.09", 0).replace("return None",
         "return [r.argmax() if abs(r[0]-r[1])>tau else -1 for r in P]")

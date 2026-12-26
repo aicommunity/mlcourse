@@ -465,12 +465,171 @@ def test_visible_precision(key):
             display,target,*_=problems.problem(key,seed,j)
             params=read_values(story+' '+stages[j][0],display['story']+' '+display['question'])
             expected=float(reference(key,**params)[j])
-            delta=max(.000051,abs(expected)*1e-6)
-            assert problems.matches(f'{expected:.4f}'.replace('.',','),target)
+            spec=display['answerSpec']
+            assert spec['label'] and problems.matches(target,target,spec)
+            small=spec.get('positive') and expected < .001
+            rounded=format(expected,'.5g' if small else '.4f').replace('.',',')
+            assert problems.matches(rounded,target,spec)
+            if spec['kind']=='integer':
+                assert expected.is_integer()
+                for answer in (expected+.00001, expected-.00001, str(int(expected))+'.00000000000000001'):
+                    assert not problems.matches(answer,target,spec)
+                continue
+            delta=expected*.000051 if small else max(.000051,abs(expected)*1e-6)
             for sign in (-1,1):
                 for margin,ok in ((.99,True),(1.01,False)):
                     answer=expected+sign*delta*margin
-                    assert problems.matches(str(answer),target)==ok,(key,j,seed,answer,expected)
+                    inside=spec.get('low',-math.inf)<=answer<=spec.get('high',math.inf)
+                    assert problems.matches(str(answer),target,spec)==(ok and inside),(key,j,seed,answer,expected)
             for wrong in (-expected,expected*10):
                 if abs(expected-wrong)>2*delta:
-                    assert not problems.matches(str(wrong),target),(key,j,seed)
+                    assert not problems.matches(str(wrong),target,spec),(key,j,seed)
+
+
+@pytest.mark.parametrize('example',[False,True])
+def test_patient_counts_and_independent_fit_question(example):
+    story,stages=problems.BANK['01.09']
+    edges=set()
+    for seed in range(512):
+        question,target,*_=problems.problem('01.09',seed,1,example=example)
+        params=read_values(story+' '+stages[1][0],question['story']+' '+question['question'])
+        patients,ill,fp=params['n'],params['a'],params['c']
+        assert 0<ill<patients and 0<=fp<=patients-ill
+        assert target==ill/(ill+fp)
+        edges.add((fp==0,fp==patients-ill))
+        if seed==501 and not example:
+            assert (patients,ill,fp)==(6,4,2)
+    assert {(True,False),(False,True)}<=edges
+    question,target,*_=problems.problem('01.09',501,2,example=example)
+    text=question['story']+' '+question['question']
+    assert 'пациент' not in text and 'больн' not in text
+    v=read_values(story+' '+stages[2][0],text)
+    assert v.keys()=={'c','d'} and target==v['c']*v['d']+1
+
+
+@pytest.mark.parametrize('key,seed,stage,example',[
+    ('02.08',2,0,False), ('02.08',3,0,False), ('11.09',46,1,False),
+    ('11.10',83,1,True), ('04.05',230,2,True),
+])
+def test_small_positive_answers(key,seed,stage,example):
+    q,expected,*_=problems.problem(key,seed,stage,example=example)
+    spec=q['answerSpec']
+    assert 'значащих' in spec['label'] and 0<expected<.001
+    for answer in (expected,format(expected,'.4e').replace('.',',').replace('-','−')):
+        assert problems.matches(answer,expected,spec)
+    for answer in ('0','-0.00001','−0,00001',-expected,10*expected,expected/10):
+        assert not problems.matches(answer,expected,spec)
+        if not example:
+            assert not problems.check(key,seed,stage,answer)['correct']
+    if example:
+        assert problems.matches(q['answer'],expected,spec)
+
+
+def test_python_harness_respects_domains():
+    # Seed 188 has a strictly positive RBF mean below 0.001.
+    for key,seed,change in [('04.05',188,'result*1.01 if result<.001 else result'),('11.02',7,'result+0.00001')]:
+        expr=problems.BANK[key][1][2][1]
+        source=problems.starter(key,seed).replace('result = None',f'result = ({expr})').replace('return result','return '+change)
+        scope={}
+        exec(source,scope)
+        with pytest.raises(ValueError,match='Проверьте формулу'):
+            exec(problems.harness(key,seed).replace('from solution import solve',''),scope)
+
+
+@pytest.mark.parametrize("conversion", [
+    "np.complex128(result+1j)", "np.complex64(result)", "complex(result)",
+    "np.nextafter(np.longdouble(result), np.longdouble(np.inf))",
+])
+def test_python_harness_rejects_nonreal_and_nonintegral_counts(conversion):
+    key,seed="11.02",7
+    expr=problems.BANK[key][1][2][1]
+    source=problems.starter(key,seed).replace("result = None","result = "+expr)
+    scope={}
+    exec(source.replace("return result","return "+conversion),scope)
+    with pytest.raises(ValueError,match="Проверьте формулу"):
+        exec(problems.harness(key,seed).replace("from solution import solve",""),scope)
+
+
+@pytest.mark.parametrize("key,seed,stage", [
+    ("02.08",2,0), ("11.09",46,1),
+    ("11.10",193,1), ("11.10",312,1),
+])
+def test_small_positive_feedback(key,seed,stage):
+    q,expected,*_=problems.problem(key,seed,stage)
+    assert not problems.matches(-1e-5,expected,q["answerSpec"])
+    assert not problems.matches(0,expected,q["answerSpec"])
+    for value,category in [(0,"precision"),(-expected,"sign"),(10*expected,"wrong")]:
+        kind,why=problems.feedback(key,seed,stage,value,False)
+        assert kind==category and "значащих" in why
+        if value>=0:
+            assert "противоположный знак" not in problems.diagnose(key,seed,stage,value)
+    assert problems.matches(expected,expected,q["answerSpec"])
+
+
+@pytest.mark.parametrize("key,seed", [("03.08",1297), ("04.05",328)])
+def test_small_positive_code_rejects_nonpositive_results(key,seed):
+    q,expected,*_=problems.problem(key,seed,2)
+    assert 0 < expected < 2e-5
+    expr=problems.BANK[key][1][2][1]
+    source=problems.starter(key,seed).replace("result = None","result = "+expr)
+    harness=problems.harness(key,seed).replace("from solution import solve","")
+    scope={}
+    exec(source,scope)
+    exec(harness,scope)
+    assert problems.matches(expected,expected,q["answerSpec"])
+    for bad in (0,-1e-5):
+        assert not problems.matches(bad,expected,q["answerSpec"])
+        exec(source.replace("return result", f"return {bad} if result < 2e-5 else result"),scope)
+        with pytest.raises(ValueError,match="Проверьте формулу"):
+            exec(harness,scope)
+
+
+def test_small_rbf_in_isolated_program_and_service(tmp_path,monkeypatch):
+    from mlcourse import storage
+    from mlcourse.server import Service
+    from test_learning import complete,run
+
+    key="04.05"
+    s=Service(tmp_path)
+    try:
+        with monkeypatch.context() as m:
+            randbelow=storage.secrets.randbelow
+            m.setattr(storage.secrets,"randbelow",lambda n: 188 if n==2**30 else randbelow(n))
+            a=s.api("open",dict(unit=key))["attempt"]
+        assert a["seed"]==188
+        args=dict(unit=key,aid=a["id"])
+        expr=problems.BANK[key][1][2][1]
+        source=problems.starter(key,188).replace("result = None","result = "+expr)
+        # Rounding this mean to four decimal places would lose nearly 9% of its value.
+        bad=source.replace("return result","return round(result,4) if result < .001 else result")
+        assert run(s,args,bad)["status"]=="error"
+        result=run(s,args,source)
+        assert result["status"]=="ok"
+        assert complete(s,a,key,result["id"])["phase"]==3
+    finally:
+        s.jobs.close()
+
+
+@pytest.mark.parametrize("key,stage,variable,values,phrase",[
+    ("01.09",1,"c",{0,1,2,4,5,11},"Число ложных тревог — {}."),
+    ("01.09",2,"d",{2,4,5},"число блоков скользящего контроля равно {},"),
+    ("01.09",2,"c",{2,4,5,11},"число моделей — {}."),
+    ("03.10",0,"n",{5,11,21},"Число исправных устройств — {},"),
+    ("05.01",0,"a",{2,4,5,11},"охваченных правилом, равно {},"),
+    ("07.13",0,"b",{1,2,4,5,11},"Число таких пар из одной исходной группы — {}."),
+    ("08.07",2,"n",{5,11,21},"Число независимых алгоритмов T = {}."),
+    ("08.10",0,"n",{5,11,21},"Число базовых алгоритмов T = {}."),
+    ("11.12",0,"d",{2,4,5},"Число входов равно {},"),
+])
+def test_count_wording(key,stage,variable,values,phrase):
+    story,stages=problems.BANK[key]
+    missing=set(values)
+    for seed in range(2500):
+        display=problems.problem(key,seed,stage)[0]
+        text=display["story"]+" "+display["question"]
+        value=read_values(story+" "+stages[stage][0],text)[variable]
+        assert phrase.format(value) in text
+        missing.discard(value)
+        if not missing:
+            return
+    pytest.fail(f"{key} — не встретились допустимые значения {sorted(missing)}")

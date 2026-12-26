@@ -39,7 +39,8 @@ def verify(variant):
         shutil.copyfile(installer,download)
         zone=Path(str(download)+':Zone.Identifier')
         zone.write_bytes(b'[ZoneTransfer]\r\nZoneId=3\r\n')
-        rc=subprocess.run([download,'/log='+str(logfile),'/quiet','/local-links',f'/target:{target}'],
+        isolated=logfile.parent/('Профиль установки '+variant)
+        rc=subprocess.run([download,'/log='+str(logfile),'/quiet','/local-links',f'/target:{target}',f'/user={isolated}'],
                           creationflags=subprocess.CREATE_NO_WINDOW,env=env,timeout=600).returncode
         if rc!=0:
             details=logfile.read_text(encoding='utf-8-sig')[-2200:] if logfile.exists() else 'No setup log'
@@ -51,6 +52,7 @@ def verify(variant):
         assert originals and all(p.read_bytes()==s for p,s in originals.items())
         print('Previous installation and student project files unchanged',flush=True)
     record=json.loads((target/'install.json').read_text(encoding='utf-8-sig'))
+    assert Path(record['user_dir'])==isolated
     assert record['product']=='MLCourse' and Path(record['runtime_dir'])==folder
     assert not record['registered_arp'] and len(record['shortcuts'])==6
     assert all(Path(p).parent==folder/'Меню' and Path(p).is_file() for p in record['shortcuts'])

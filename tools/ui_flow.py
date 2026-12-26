@@ -72,7 +72,7 @@ def check():
             a=store.attempt('02.02')
             for i in [0,1]:
                 val=problem('02.02',a['seed'],i)[1]
-                page.fill('#answer'+str(i),f'{val:.5f}'.replace('.',','))
+                page.fill('#answer'+str(i),f'{val:.12g}'.replace('.',','))
             src=page.input_value('#source')
             assert page.locator('.py-gutter .py-ln').count()==len(src.split('\n'))
             page.fill('#source',src.replace('result = None','result = '+BANK['02.02'][1][2][1]))
@@ -241,7 +241,10 @@ def check():
             page.click('#clear')
             page.wait_for_selector('#dialog #dlgInput')
             page.fill('#dlgInput','СБРОС')
-            page.click('#dlgOk')
+            # Closing the prompt precedes the asynchronous reset and backup.
+            with page.expect_response('**/api/reset') as reset:
+                page.click('#dlgOk')
+            assert reset.value.ok
             page.wait_for_selector('#dialog',state='hidden')
             assert store.progress()=={} and len(list((store.home/'backups').glob('*.sqlite')))==1
             print('External requests / browser errors / overflow',errors)

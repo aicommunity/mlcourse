@@ -57,7 +57,7 @@ textarea{width:100%;resize:vertical;min-height:110px}.code{background:#142c2b;co
 dialog{max-width:min(740px,95vw);max-height:90vh;padding:24px;border:1px solid var(--line);border-radius:16px;color:inherit;min-width:min(430px,93vw)}
 dialog::backdrop{background:#10282770}.demo .study{grid-template-columns:minmax(270px,.56fr) minmax(500px,1.4fr)}
 .demo .figure .plot{max-height:53vh}.demo .mathbox{font-size:1.22em}.demo .knobs label,.demo .knobs select{font-size:17px}
-.full .study{display:block}.full .reading{display:none}.full .lab{max-width:1150px;margin:auto}.full .plot{max-height:54vh}.full .knobs{grid-template-columns:repeat(auto-fit,minmax(185px,1fr))}
+.full .study{display:block}.full .reading{display:none}.full .lab{max-width:1150px;margin:auto}.full .plot{max-height:max(540px,54vh)}.full .knobs{grid-template-columns:repeat(auto-fit,minmax(185px,1fr))}
 body:fullscreen{overflow:auto;background:#f4f6f4}body:fullscreen header{display:none}
 [hidden]{display:none!important}.compact{font-size:14px}.stack{display:grid;gap:10px}.matrix{max-width:100%;overflow:auto}.matrix td,.matrix th{min-width:36px;text-align:center;padding:5px}
 @media(min-width:1200px){.demo .lab .panel{padding:22px}.reading .panel{padding:27px}}
@@ -210,7 +210,7 @@ main:not(.demo) .reading>.panel{padding:clamp(22px,2.1vw,34px) clamp(16px,3.8vw,
 .mini input{width:100%;margin:12px 0 2px}.mini output{color:var(--green);font-variant-numeric:tabular-nums;padding-left:10px}
 .mini .picture{margin:15px 0}.mini svg{display:block;width:100%;max-height:330px;margin:0 auto 15px}
 .mini.large{position:fixed;inset:2vh 3vw;margin:0;overflow:auto;z-index:15;box-shadow:0 0 0 100vmax #12383bc7;padding:clamp(12px,4vw,48px)}
-.mini.large svg{max-height:50vh}.mini p{font-size:15px!important;margin-bottom:0!important}
+.mini.large svg{max-height:max(440px,50vh)}.mini p{font-size:15px!important;margin-bottom:0!important}
 .gauge{display:grid;grid-template-columns:minmax(90px,31%) 1fr 85px;gap:12px;align-items:center;font-size:14px}
 .gauge i{background:#e0eae5;border-radius:3px}.gauge i.signed{background:linear-gradient(to right,#e0eae5 49.7%,#45675f 49.7% 50.3%,#e0eae5 50.3%)}.gauge b{display:block;height:10px;border-radius:3px}.gauge strong{text-align:right;font-variant-numeric:tabular-nums}
 .ribbon,.gates{display:flex;gap:4px;margin:15px auto;justify-content:center;flex-wrap:wrap}
@@ -247,6 +247,10 @@ figure.sketch{margin:14px 0 18px;text-align:center}figure.sketch img{max-width:1
 .task.choice label{display:flex;gap:.6em;align-items:baseline;margin:.35em 0;cursor:pointer;min-width:0}
 .task.choice label>span,.caseQuestion label>span{min-width:0;flex:1;overflow-wrap:anywhere}
 .task.choice input[type=radio]{width:auto;flex:none;margin:0}
+#axisCheck fieldset{min-width:0;border:0;padding:0;margin:1em 0}
+#axisCheck legend{font-weight:600;padding:0}
+#axisCheck label{display:block;cursor:pointer;margin:.45em 0}
+#axisCheck input[type=radio]{width:auto;margin:0 .4em 0 0}
 
 /* KaTeX keeps an absolutely positioned MathML copy; anchor it inside scrolling table wrappers. */
 .tablewrap,.scroll,.mathbox,.derivation p:has(.katex){position:relative}
@@ -538,6 +542,9 @@ header nav a[aria-current]{font-weight:700}
 .miniPoe .poeFollowup{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .hasScrollHint:focus-visible{outline:2px solid var(--green)}
 .scrollHint{display:block;color:var(--ink);font-size:.85rem;line-height:1.55;margin:.3rem 0}
+.plotPan{display:flex;flex-wrap:wrap;gap:8px;margin:.3rem 0}
+.plotPan button{min-height:44px}
+.plotPan button[aria-disabled=true]{opacity:.55;cursor:default}
 #slideTask{scroll-margin-block-start:9rem}
 @media(max-width:670px){
  .reading :is(.tablewrap,.mathbox,.scroll,.script),#graphic .plot-wrap{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
@@ -547,6 +554,17 @@ header nav a[aria-current]{font-weight:700}
  #graphic .plot-wrap .plot text{font-size:14px}
  .reading .mathbox{padding-inline:6px}
  .reading .paper p:has(.katex),.reading .derivation p:has(.katex){overflow-x:auto}
+}
+/* A larger panel alone can leave a viewBox at its original scale. Keep both
+   ends reachable without treating a touch on an editable graph as a pan. */
+@media screen{
+ .full #graphic .plot-wrap,.mini.large .picture{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+ .full #graphic .plot-wrap>.legend{position:sticky;left:0}
+ .full #graphic .landscape{grid-template-columns:minmax(0,1fr)}
+ .full #graphic .plot-wrap>.plot[viewBox^="0 "],.mini.large .picture>svg{min-width:880px}
+}
+@media screen and (max-width:670px){
+ .full #graphic .plot-wrap>.plot[viewBox^="0 "],.mini.large .picture>svg{min-width:720px}
 }
 @media print{.scrollHint,#draftStatus{display:none}}
 

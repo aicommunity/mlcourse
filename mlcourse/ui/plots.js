@@ -569,6 +569,7 @@ function attachCrosshair(wrap){
    tip.hidden=true
  }
  wrap._hideCrosshair=hide
+ wrap.addEventListener('scroll',hide)
  svgEl.addEventListener('pointermove',e=>{
    const meta=wrap._plotMeta
    if(!meta||meta.diagram||wrap._dragging){hide();return}
@@ -627,7 +628,7 @@ function attachCrosshair(wrap){
    const tw=tip.offsetWidth||160,th=tip.offsetHeight||48
    const tx=rx+14+tw>box.width?Math.max(4,rx-tw-12):rx+14
    const ty=ry+14+th>box.height?Math.max(4,ry-th-10):ry+14
-   tip.style.left=tx+'px';tip.style.top=ty+'px'
+   tip.style.left=(wrap.scrollLeft+tx)+'px';tip.style.top=ty+'px'
  })
  svgEl.addEventListener('pointerleave',hide)
  svgEl.addEventListener('pointercancel',hide)
