@@ -2410,6 +2410,51 @@ async function predict(c){
 }
 
 
+// A practice report uses only comparisons made on this page. Historical
+// runs may have been produced by a different version of the model.
+function failureStudy(){
+ const box=$('#failureStudy')
+ const steps=[['const',.5,8],['forest',.5,8],['forest',.2,8],['forest',.2,1],['forest',.5,1]]
+ const runs=new Map()
+ const describe=([kind,t,c])=>[kind==='const'?'Постоянный класс':'Лес',String(t).replace('.',','),c]
+ box.innerHTML=`<summary>Мини-проект · когда оправдана лишняя тревога?</summary>
+   <p>Необязательная работа на синтетических данных AI4I. Сначала сделайте прогноз. Поменяется ли выбор порога, если пропуск отказа станет стоить столько же, сколько ложная тревога?</p>
+   <ol><li>Выберите настройки первой строки и нажмите «Проверить на пяти блоках». По матрице ошибок постоянного класса определите число объектов и долю отказов. Объясните, почему исключены идентификаторы и признаки видов отказа.</li>
+   <li>Выполните сравнения из таблицы на тех же пяти блоках. Стоимость равна FP + c × FN, где c — цена одного пропуска. Сопоставьте стоимость с долей верных ответов.</li>
+   <li>Скачайте заготовку и допишите вывод. В неё войдут последние результаты для каждой строки с открытия этой страницы. После ухода со страницы останется общая история запусков.</li></ol>
+   <div id="studyRows"></div><div class="row"><button id="studySave" disabled>Скачать заготовку отчёта</button><span id="studyCount" role="status"></span></div>
+   <p class="compact">Чтобы вернуться к вопросам по набору, сверните мини-проект.</p>`
+ function render(){
+   box.hidden=$('#dataset').value!=='ai4i'
+   if(box.hidden)return
+   const head=['Модель','Порог','Цена пропуска','FP','FN','Стоимость','Доля верных','Полнота']
+   const rows=steps.map((step,i)=>{
+     const m=runs.get(i)
+     return [...describe(step),...(m?[m.FP,m.FN,m['Стоимость'],num(m['Контроль']),num(m['Recall отказов'])]:Array(5).fill('—'))]
+   })
+   $('#studyRows').innerHTML=table(head,rows)
+   $('#studyCount').textContent=`Сравнений выполнено · ${runs.size} из ${steps.length}`
+   $('#studySave').disabled=runs.size!==steps.length
+   $('#studySave').onclick=()=>{
+     const lines=[`# Диагностика отказов · AI4I · ML Course ${course.version}`,'',
+       'Синтетические данные. Пять стратифицированных блоков с перемешиванием, random_state=42. В лесу 60 деревьев.',
+       'Стоимость = FP + цена пропуска × FN. Полнота относится к отказам.','',
+       [head,head.map(()=>'---'),...rows].map(row=>'| '+row.join(' | ')+' |').join('\n'),'',
+       '1. Сколько наблюдений и отказов? Какие поля нельзя использовать для прогноза и почему?',
+       '2. Запишите исходную гипотезу. Чему равна цена молчания при цене пропуска 8?',
+       '3. Какой из двух порогов выгоднее при каждой цене? Проверьте стоимость вручную.',
+       '4. При какой цене пропуска затраты для этих двух порогов равны?',
+       '5. Как проверить вывод на независимых данных до применения модели?','']
+     download('MLCourse-AI4I.md',lines.join('\n'),'text/markdown;charset=utf-8')
+   }
+ }
+ return {render,record(args,metrics){
+   if(args.name!=='ai4i'||args.split!=='random')return
+   const i=steps.findIndex(([k,t,c])=>args.kind===k&&args.threshold===t&&args.cost===c)
+   if(i>=0){runs.set(i,metrics);render()}
+ }}
+}
+
 function applied(initialCase=null){
  let shownDataset=null
  const methods={const:'Постоянный класс',tree:'Дерево',forest:'Лес · 60 деревьев',knn:'5 соседей',logit:'Логистическая регрессия',lda:'LDA · автоматическое сжатие',qda:'QDA · добавка 0,2'}
@@ -2422,9 +2467,11 @@ function applied(initialCase=null){
  <label id="depthGroup">Макс. глубина<input type="number" id="depth" min="1" max="10" value="5"></label>
  <label id="cutoffGroup">Порог тревоги<input id="cutoff" type="number" value="0.5" min="0" max="1" step="0.05"></label>
  <label id="penaltyGroup">Цена пропуска<input id="penalty" type="number" value="8" min="1" max="100" step="1"></label></div>
+ <details id="failureStudy" hidden></details>
  <div id="caseInfo"></div><div class="row"><button id="estimate" class="primary">Проверить на пяти блоках</button><label>Сравнение и выгрузка <select id="caseScope"><option value="dataset">Выбранный набор</option><option value="session">Этот набор с открытия вкладки</option><option value="all">Вся история по наборам</option></select></label><button id="caseSave" disabled>Скачать сравнение</button></div>
  <p class="muted" id="caseJob"></p></div><div id="caseHistory"></div><div id="caseResult"></div></div>`
  const casePanel=$('#caseInfo')
+ const study=failureStudy()
  if(initialCase&&course.cases[initialCase])$('#dataset').value=initialCase
  const comparisons=()=> (course.caseRuns||[]).filter(r=>r.type==='compare'&&(
     $('#caseScope').value==='all'||(r.name===$('#dataset').value&&
@@ -2479,6 +2526,7 @@ function applied(initialCase=null){
  }
  const draw=()=>{
     const k=$('#dataset').value,[title,links,question]=course.cases[k]
+    study.render()
     if(location.hash!=='#cases/'+k)history.replaceState(null,'','#cases/'+k)
     if(shownDataset!==k){
       shownDataset=k
@@ -2533,6 +2581,12 @@ function applied(initialCase=null){
    draw();renderHistory()
  }
  $('#caseScope').onchange=renderHistory
+ for(const field of ['#depth','#cutoff','#penalty','#split']){
+   $(field).oninput=()=>{
+     $('#caseResult').replaceChildren()
+     if(!$('#estimate').disabled)$('#caseJob').textContent=''
+   }
+ }
  draw();renderHistory()
  $('#caseSave').onclick=()=>{
    const runs=comparisons().map(({id,created,name,kind,split,params,metrics})=>
@@ -2555,9 +2609,15 @@ function applied(initialCase=null){
        const source=course.sources[r.source]
        currentJob.textContent='Готово. Для следующего сравнения измените один параметр.'
        sessionResults.set(r.runId,r)
+       study.record(args,r.metrics)
        course.caseRuns=[{id:r.runId,created:Math.floor(Date.now()/1000),type:'compare',name,kind,split,params:args,metrics:r.metrics},...(course.caseRuns||[])]
        renderHistory()
-       if($('#dataset').value!==name||$('#estimator').value!==kind){currentJob.textContent='Готово. Запуск сохранён в истории.';return}
+       if($('#dataset').value!==name||$('#estimator').value!==kind||
+          (name==='ai4i'&&(args.threshold!==+$('#cutoff').value||args.cost!==+$('#penalty').value))||
+          (kind==='tree'&&args.depth!==+$('#depth').value)||
+          (name.startsWith('robot')&&split!==$('#split').value)){
+         currentJob.textContent='Готово. Запуск с прежними настройками сохранён в истории.';return
+       }
        $('#caseResult').innerHTML=`<div class="panel"><h2>${title} · ${desc}</h2>${r.lowRank?'<p class="warn">В одном или нескольких классах недостаточно независимых наблюдений для оценки полной ковариации. Сравните с LDA и проверьте устойчивость QDA.</p>':''}<p>Среднее по пяти блокам. ${{random:'Стратификация с перемешиванием, random_state=42.',group:'Одинаковые векторы признаков остаются в одном блоке.',time:'Обучаемся на прошлом и проверяем на следующих строках.'}[split]} Стандартизация для kNN, логистической модели и дискриминантного анализа оценивается на обучающей части каждого блока.</p>
        <div class="metrics">${Object.entries(r.metrics).map(([k,v])=>`<div><small>${esc(k)}</small><strong>${num(v)}</strong></div>`).join('')}</div>
        ${table(['Блок','В обучении','В контроле','Accuracy обучения','Accuracy контроля','F1 макро'],r.rows)}

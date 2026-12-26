@@ -52,6 +52,8 @@ BROWSER = [
     "ui_editions --browser firefox",
     "ui_plot_scale",
     "ui_plot_scale --browser firefox",
+    "ui_project",
+    "ui_project --browser firefox",
 ]
 FULL = [
     "coverage run --branch --source mlcourse -m pytest -q --tb=short",

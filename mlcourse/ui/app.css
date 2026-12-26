@@ -406,6 +406,12 @@ table.plain th,table.plain td{white-space:normal;overflow-wrap:break-word}
 .labMetricsGrid input{width:100%}
 .labCounter{font-size:13px;color:var(--muted);margin-left:8px}
 .caseQuiz{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+#failureStudy{margin:16px 0;padding:14px 16px;border:1px solid var(--line);border-radius:10px}
+#failureStudy li{margin:.5em 0}
+#failureStudy[open]:not([hidden]) + #caseInfo .caseQuiz:has(#caseDraft[hidden]){display:none}
+#studyRows td:nth-child(6){font-weight:650}
+#studyRows th,#studyRows td{font-variant-numeric:tabular-nums}
+#studyCount{font-size:.92em;color:var(--muted)}
 .caseQuestion{padding:10px 0;border-top:1px solid #e6efec}
 .caseQuestion label{display:flex;gap:8px;align-items:baseline;margin:4px 0;cursor:pointer}
 .caseQuestion input[type=radio]{width:auto;flex:none}
