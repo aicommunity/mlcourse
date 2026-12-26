@@ -29,8 +29,8 @@ if '--upgrade' in sys.argv:
         app=temp/'Курс'
         profile=temp/'Студент'
         old=setup
-        subprocess.run([old,'/quiet','/local-links',f'/target:{app}'],timeout=160,
-                       creationflags=subprocess.CREATE_NO_WINDOW,check=True)
+        subprocess.run([old,'/quiet','/local-links',f'/target:{app}',f'/user={profile}'],timeout=420,
+                creationflags=subprocess.CREATE_NO_WINDOW,check=True)
         previous=Path((app/'MLCourse-current.txt').read_text(encoding='utf-8-sig'))
         python=previous/'python/python.exe'
         subprocess.run([python,'-I','-c','from mlcourse.storage import Store; import sys; s=Store(sys.argv[1]); '

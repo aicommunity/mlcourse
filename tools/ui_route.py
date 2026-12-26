@@ -61,7 +61,8 @@ def check():
                     tab('tasks')
                     for i in range(2 if k in problems.CODE else 3):
                         answer=problems.problem(k,seed,i)[1]
-                        page.fill('#answer'+str(i),f'{answer:.5f}')
+                        # Fixed decimal places lose the sign and magnitude of tiny weights.
+                        page.fill('#answer'+str(i),str(answer))
                     for i,j in choices.correct(k,seed).items():
                         page.check(f'input[name=choice{i}][value="{j}"]')
                     page.click('#submit')

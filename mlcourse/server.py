@@ -268,7 +268,11 @@ class Service:
                     self.journal.learning('assessment','cases',{},dataset=res['name'],skill='comparison',
                                           item=f'question{i}',variant=res['name'],required=False,
                                           outcome='correct' if correct else 'wrong' if supplied else 'skipped')
-                db.record_case('check',res['name'],answers=b.get('answers',{}),
+                # Persist the public wording alongside the original option indices.
+                # Never save the key or the feedback as part of this snapshot.
+                snapshot=[{k:q[k] for k in ('id','type','prompt','options') if k in q}
+                          for q in questions]
+                db.record_case('check',res['name'],params={'questions':snapshot},answers=b.get('answers',{}),
                                verdict={'verdict':res['verdict'],'passed':res['passed']})
                 res['caseRuns']=db.case_runs()
                 return res
@@ -325,7 +329,7 @@ class Service:
             preparation=bool(prep.exercises(key))
             if preparation and op=='new':
                 raise ValueError('Выберите новый вариант внутри конкретного упражнения.')
-            a=db.attempt(key,op=='new')
+            a=db.attempt(key,op=='new',create=op!='previous_edition')
             if op in ('open','new'):
                 db.log(key,op)
                 practice=db.prep_open(a) if preparation else None
@@ -334,11 +338,17 @@ class Service:
                 cp=a.get('code_pass') or {}
                 code_passed=bool(key in problems.CODE and cp.get('status')=='ok' and cp.get('hash')==src['hash'])
                 return dict(unit=lesson(key,a['seed']),attempt=a,pins=db.pins(key),source=src,prep=practice,
+                            previousEditions=db.previous_editions(key),
                             progress=db.progress(),codePassed=code_passed,journalVariant=self.journal.variant(key,a),**db.draft(a))
             if b.get('profileId') and b['profileId']!=db.draft(a)['owner']:
                 raise ValueError('Открыт другой профиль. Обновите страницу.')
             if b.get('aid')!=a['id']:
                 raise ValueError('Попытка изменилась. Откройте занятие заново.')
+            if op=='previous_edition':
+                previous = b.get('previous')
+                if type(previous) is not int:
+                    raise ValueError('Выберите архивную попытку.')
+                return db.previous_editions(key, previous)
             if preparation:
                 if op=='reflection':
                     raise ValueError('Для зачёта выполните обе обязательные мини-задачи.')
@@ -497,18 +507,18 @@ class Service:
                 for i in range(3):
                     q,expected,hints,_=problems.problem(key,a['seed'],i)
                     reasoning.append(hints[0])
-                    ok=problems.matches(answers.get(str(i),''),expected)
+                    ok=problems.matches(answers.get(str(i),''),expected,q['answerSpec'])
                     if i==2 and q['codeRequired']:
                         run=self.jobs.items.get(b.get('job'),{})
                         if run:
                             ok=(run.get('status')=='ok' and run.get('attempt')==a['id'] and
                                 run['source']==src_info['text'] and
-                                problems.matches((run['output'].strip().splitlines() or [''])[-1],expected))
+                                problems.matches((run['output'].strip().splitlines() or [''])[-1],expected,q['answerSpec']))
                         else:
                             cp=a.get('code_pass') or {}
                             ok=(cp.get('status')=='ok' and cp.get('hash')==src_info['hash'] and
                                 (not b.get('job') or cp.get('job')==b.get('job')) and
-                                problems.matches(cp.get('output',''),expected))
+                                problems.matches(cp.get('output',''),expected,q['answerSpec']))
                     if q['codeRequired'] and b.get('dirty'):ok=False
                     verdict.append(bool(ok))
                     if ok and i==phase:phase+=1
@@ -533,6 +543,12 @@ class Service:
                     self.journal.learning('completion',key,a,outcome='correct',phase=phase)
                 return dict(**feedback,progress=db.progress(),phase=fields['phase'])
         raise ValueError('Неизвестное действие')
+
+
+class CourseServer(ThreadingHTTPServer):
+    # Chromium loads the module graph and fonts in parallel. On Windows the
+    # default backlog of five can refuse a module before the first page opens.
+    request_queue_size = 32
 
 
 def create_server(home,port=0):
@@ -640,7 +656,7 @@ def create_server(home,port=0):
                     note(False,type(exc).__name__)
                 self.send({'error':'Не удалось выполнить операцию. Проверьте параметры эксперимента.'},500)
 
-    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server=CourseServer(('127.0.0.1',port),Handler)
     server.service=service
     return server
 

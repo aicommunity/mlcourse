@@ -37,7 +37,13 @@ def verify():
             print(slide,dest)
         for key,slug,title in [("11.10","lstm","LSTM"),("11.10","gru","GRU"),
                                ("11.11","softmax","Skip-gram"),("11.11","negative","бинарная потеря")]:
+            # A change from a subsection back to the same lesson keeps the
+            # same title. Wait for the new contents rather than clicking the
+            # old summary while the previous view is being saved.
+            previous = page.locator('#localContents').element_handle()
             go(key)
+            page.wait_for_function('previous => !previous.isConnected', arg=previous)
+            previous.dispose()
             page.click("#localContents summary")
             page.click(f'#localContents a[href$="/{slug}"]')
             page.wait_for_selector(f"#part-{slug}:focus")

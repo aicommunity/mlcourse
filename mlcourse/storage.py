@@ -167,6 +167,25 @@ class Store:
         with self.db() as db:
             return prep_store.history(db,a,self.home)
 
+    def previous_editions(self, key, attempt_id=None):
+        """Local recovery only. Never create a workfile or add drafts to a report."""
+        current = revision(key)
+        with self.db() as db:
+            query = """SELECT a.id, a.title, a.created, a.seed, a.revision, a.phase
+                       FROM attempts a WHERE a.unit=? AND (a.revision<>? OR a.topic<>?)"""
+            args = [key, current, topic(key)]
+            if attempt_id is None:
+                return [dict(row) for row in db.execute(query+' ORDER BY a.id DESC', args)]
+            row = db.execute(query+' AND a.id=?', [*args, attempt_id]).fetchone()
+            if not row:
+                raise ValueError('Архивная попытка этого занятия не найдена.')
+            draft = db.execute('SELECT body FROM drafts WHERE attempt=?', (row['id'],)).fetchone()
+            path = self.home/'projects'/key/f"v6-{row['id']}-{row['seed']}"/'main.py'
+            source = None
+            if path.is_file() and path.resolve().is_relative_to(self.home/'projects'):
+                source = path.read_text(encoding='utf-8-sig',errors='replace')[:100000]
+            return dict(row, draft=json.loads(draft[0]) if draft else {}, source=source)
+
     def prep_slot(self,a,slot):
         with self.db() as db:a['prep']=prep_store.get(db,a,slot)
         return a['prep']
@@ -222,12 +241,14 @@ class Store:
             if not r:raise ValueError('Запуск этой попытки не найден.')
             return json.loads(r['result']) if r['result'] else dict(id=jid,unit=r['unit'],attempt=aid,status=r['status'],plots=[],output='')
 
-    def attempt(self,key,new=False):
+    def attempt(self,key,new=False,*,create=True):
         assert key in UNITS
         rev=revision(key)
         with self.db() as db:
             r=db.execute('SELECT * FROM attempts WHERE unit=? AND active=1 ORDER BY id DESC LIMIT 1',(key,)).fetchone()
             if new or not r or r['revision']!=rev or r['topic']!=topic(key):
+                if not create:
+                    raise ValueError('Откройте актуальную редакцию занятия.')
                 seed=secrets.randbelow(2**30)
                 if r and UNITS[key]['route']=='core':
                     old=questions(key,r['seed'])

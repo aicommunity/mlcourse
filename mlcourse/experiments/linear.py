@@ -287,10 +287,10 @@ def combos(rng,t,e,tau):
     title,w,b,err=fits[k]
     u=np.linspace(-4,4,2)
     lines=[curve(f[0],u,-(f[1][0]*u+f[2])/f[1][1]) for f in fits[:k+1] if abs(f[1][1])>1e-9]
-    return scene('Метод = набор выборов','Одни и те же 80 точек, линейная модель и L2-регуляризатор. Меняется только функция потерь отступа. Все методы обучены стохастическим градиентом.',
-        r'Q(w)=\frac1n\sum_{i=1}^n\mathscr L(M_i(w))+\tau\|w\|^2\to\min_w',
+    return scene('Метод = набор выборов','На одних и тех же 80 точках сравниваем четыре потери при L2-регуляризации. У квадратичной потери шаг постоянный (0,01), у остальных убывает в режиме optimal. При τ = 0 берём α = 10⁻⁶.',
+        r'Q(w)=\frac1n\sum_{i=1}^n\mathscr L(M_i(w))+\frac{\alpha}{2}\|w\|^2,\quad\alpha=\max(\tau,10^{-6})',
         {'Метод':title,'Доля ошибок':err,'‖w‖':np.linalg.norm(w)},
         ['Метод','w₁','w₂','b','Ошибки'],[(f[0],*f[1],f[2],f[3]) for f in fits],activeRow=k,
         points=np.c_[X,y],classNames=['−1','+1'],axes=['Признак 1','Признак 2'],lines=lines,
         heat=field(lambda a:(a@w+b>0).astype(int)),
-        caption=['Меняем потерю',f'{title}: доля ошибок {err:.3f}.'])
+        caption=['Сравниваем методы', f'{title}. Доля ошибок {err:.3f}. Шаг ' + ('постоянный, 0,01.' if k==3 else 'убывающий (optimal).')])

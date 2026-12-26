@@ -1,6 +1,7 @@
 """Versioned forms for lab reports. Tests of solve and reported measurements are distinct."""
 import math
 import re
+from decimal import Decimal, InvalidOperation
 
 VERSION = 1
 
@@ -31,14 +32,17 @@ def lab(prompt, *fields):
 
 
 SCHEMAS = {
-    "P.01": lab("Сопоставьте пустой файл и файл с пустой строкой. Как это влияет на статистику?",
+    "P.01": lab("Сопоставьте пустой файл и файл с пустой строкой. Как это влияет на статистику? "
+                "Если округляете среднюю длину, сохраните не менее четырёх знаков после запятой.",
                 count("rows", "Число строк во всех файлах"),
                 count("minimum", "Минимум длины"),
                 count("maximum", "Максимум длины"),
                 field("mean", "Средняя длина", low=0),
                 count("letters", "Число латинских строчных a")),
     "P.02": lab("Сравните свой результат с библиотечным. Что изменили веса и выбор k? "
-                "Две доли ниже измеряйте на одних блоках Iris при одном k.",
+                "Разделите все 150 строк Iris на непересекающиеся блоки, различающиеся по размеру "
+                "не более чем на одну строку. По очереди оставляйте один блок для контроля. "
+                "Две доли ниже измеряйте на одних блоках при одном k.",
                 count("folds", "Блоков кросс-валидации на Iris", 2),
                 count("train", "Строк в наименьшей обучающей части", 1),
                 count("k", "Число соседей k", 1),
@@ -67,7 +71,7 @@ SCHEMAS = {
                 metric("synthetic", "Доля совпавших меток на синтетике"),
                 count("queries", "Сравниваемых строк при дублировании", 1),
                 count("changed", "Изменившихся прогнозов")),
-    "P.07": lab("Сравните палитры и разбиения digits. Если силуэт не определён, "
+    "P.07": lab("Сравните палитры и разбиения digits. Укажите четыре разных метода. Если силуэт не определён, "
                 "оставьте его пустым и поясните причину в выводе.",
                 count("colors1", "Цветов в первой палитре", 1), field("mse1", "MSE первой палитры", low=0),
                 count("colors2", "Цветов во второй палитре", 1), field("mse2", "MSE второй палитры", low=0),
@@ -76,7 +80,7 @@ SCHEMAS = {
                     field(f"ari{i}", f"ARI метода {i}", low=-.5, high=1),
                     field(f"sil{i}", f"Силуэт метода {i}", low=-1, high=1, optional=True)))),
     "P.08": lab("Почему на зависимых столбцах решений может быть несколько? "
-                "Сравните регрессоры на одном разбиении power.",
+                "Сравните три регрессора на одном разбиении power. Дайте каждому своё название.",
                 count("rank", "Ранг матрицы"), field("residual", "Норма остатка", low=0),
                 text("split", "Общее разбиение", "Первые 80 % строк для обучения"),
                 *(f for i in range(1, 4) for f in (
@@ -99,7 +103,8 @@ SCHEMAS = {
                 field("analytic", "Производная по формуле"), field("numeric", "Центральная разность"),
                 field("delta", "Абсолютное расхождение", low=0),
                 text("xor", "Предсказанные классы XOR для 00, 01, 10, 11", "0 1 1 0")),
-    "P.12": lab("Сравните карты двух фильтров на digits и качество по одним блокам кросс-валидации.",
+    "P.12": lab("Сравните карты двух фильтров на digits и качество по одним блокам кросс-валидации. "
+                "Разделите 1797 изображений на непересекающиеся непустые блоки.",
                 count("h", "Высота первого фильтра", 1), count("w", "Ширина первого фильтра", 1),
                 count("height", "Высота карты для изображения 8×8", 1),
                 count("width", "Ширина карты", 1),
@@ -138,7 +143,11 @@ def validate(unit, summary):
         x = float(value)
         require(math.isfinite(x), name, "нужно конечное число.")
         if f["kind"] == "integer":
-            require(x.is_integer() and abs(x) < 2**53, name, "нужно целое число.")
+            try:
+                whole = x.is_integer() and abs(x) < 2**53 and Decimal(value) == int(x)
+            except InvalidOperation:
+                whole = False
+            require(whole, name, "нужно целое число.")
             x = int(x)
         if f["kind"] == "positive":
             require(x > 0, name, "значение должно быть положительным.")
@@ -157,16 +166,16 @@ def validate(unit, summary):
         require(d["minimum"] <= d["mean"] <= d["maximum"], "mean", "среднее должно лежать между минимумом и максимумом.")
         require(d["rows"] != 1 or d["minimum"] == d["maximum"], "maximum", "для одной строки границы совпадают.")
         if d["rows"]:
-            # At least one row attains each extremum. Allow a rounded mean.
+            # At least one row attains each extremum and the total length is an integer.
             span = d["maximum"] - d["minimum"]
-            require(d["minimum"] + span/d["rows"] - .000051 <= d["mean"] <=
-                    d["maximum"] - span/d["rows"] + .000051,
-                    "mean", "учтите обе крайние длины при подсчёте среднего.")
-        require(d["letters"] <= d["rows"] * (d["mean"] + .000051), "letters", "букв больше, чем символов во всех строках.")
+            least = max(d["rows"]*d["minimum"] + span, math.ceil(d["rows"]*(d["mean"] - .000051)))
+            most = min(d["rows"]*d["maximum"] - span, math.floor(d["rows"]*(d["mean"] + .000051)))
+            require(least <= most, "mean", "сверьте суммарную длину строк с минимумом, максимумом и средним.")
+            require(d["letters"] <= most, "letters", "букв больше, чем символов во всех строках.")
     elif unit == "P.02":
         require(d["folds"] <= 150, "folds", "в Iris всего 150 объектов.")
-        require(d["train"] <= 150 - math.ceil(150 / d["folds"]), "train",
-                "в самом большом проверочном блоке не меньше 150 / числа блоков объектов Iris.")
+        require(d["train"] == 150 - math.ceil(150 / d["folds"]), "train",
+                "вычтите из 150 размер самого большого контрольного блока. Остаток распределите по одной строке на блок.")
         require(d["k"] <= d["train"], "k", "соседей больше, чем доступных объектов обучения.")
     elif unit == "P.03":
         require(d["c1"] != d["c2"], "c2", "выберите другое значение C для сравнения.")
@@ -180,6 +189,13 @@ def validate(unit, summary):
                     "nodes"+i, "проверьте глубину и число узлов бинарного дерева на 150 объектах Iris.")
     elif unit == "P.06":
         require(d["changed"] <= d["queries"], "changed", "изменений больше, чем строк.")
+    elif unit in ("P.07", "P.08"):
+        seen = set()
+        for i in range(1, 5 if unit == "P.07" else 4):
+            key = f"method{i}"
+            name = " ".join(d[key].casefold().split())
+            require(name not in seen, key, "название повторяется. Уточните метод или настройку.")
+            seen.add(name)
     elif unit == "P.09":
         for i in range(1, 4):
             prev = "rows" if i == 1 else f"accepted{i-1}"
@@ -201,6 +217,7 @@ def validate(unit, summary):
         require(abs(abs(d["analytic"]-d["numeric"])-d["delta"]) <= .000151, "delta", "сверьте модуль разности двух оценок.")
         require(re.fullmatch(r"[01](?:[\s,;]+[01]){3}", d["xor"]), "xor", "нужны четыре класса 0 или 1 через пробел.")
     elif unit == "P.12":
+        require(d["folds"] <= 1797, "folds", "в digits всего 1797 изображений.")
         require(d["height"] == 9-d["h"], "height", "проверьте число вертикальных позиций без дополнения границ.")
         require(d["width"] == 9-d["w"], "width", "проверьте число горизонтальных позиций без дополнения границ.")
     return data

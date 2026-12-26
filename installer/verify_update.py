@@ -88,8 +88,10 @@ def verify(source, variant, scenario, app=None):
         finally:
             br.close()
             if proc.poll() is None:
-                sp.run([launcher,'exit',home],creationflags=sp.CREATE_NO_WINDOW,timeout=10)
-                proc.wait(timeout=25)
+                # Allow the isolated profile to close before TemporaryDirectory
+                # removes it. A busy Windows host may need more than ten seconds.
+                sp.run([launcher,'exit',home],creationflags=sp.CREATE_NO_WINDOW,timeout=90,check=True)
+                proc.wait(timeout=90)
 
 
 if __name__=='__main__':

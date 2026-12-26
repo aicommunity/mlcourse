@@ -196,17 +196,29 @@ def assessment_id(key):
     if key in LABS:
         lab=LABS[key]
         parts.append((prose(lab['description']),lab['starter'],lab['checks']))
+    # Changes in what constitutes a valid submission are part of the assessment
+    # even if they leave the question, executable expression or lab code intact.
+    rules={'02.08':'positive-kernel-weight-v1', '03.08':'positive-logistic-loss-v1',
+           '04.05':'positive-rbf-v1',
+           '11.09':'positive-derivative-v1', '11.10':'positive-derivative-v1',
+           'P.02':'iris-fold-size-v1'}
+    if key in rules:
+        parts.append(('validation',rules[key]))
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 
 # Map the first content fingerprints to already issued attempt revisions.
 ISSUED=json.loads((ROOT/'issued.json').read_text(encoding='utf8'))
+EDITORIAL=json.loads((ROOT/'equivalent.json').read_text(encoding='utf8'))
 
 
 def revision(key):
     current=assessment_id(key)
-    saved=ISSUED.get(key)
-    return saved[1] if saved and saved[0]==current else 'assessment-'+current
+    for catalogue in (ISSUED, EDITORIAL):
+        saved=catalogue.get(key)
+        if saved and saved[0]==current:
+            return saved[1]
+    return 'assessment-'+current
 
 
 def questions(key,seed):

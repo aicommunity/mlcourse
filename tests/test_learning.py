@@ -40,9 +40,11 @@ def test_variants(k):
         strings=set()
         for seed in range(60):
             q,val,hints,_=problems.problem(k,seed,i)
-            assert problems.matches(val,val)
-            assert problems.matches(f'{val:.4f}'.replace('.',','),val)
-            assert not any(problems.matches(x,val) for x in ['',None,'inf','nan',val+2])
+            spec=q['answerSpec']
+            assert problems.matches(val,val,spec)
+            rounded=f'{val:.5g}' if spec.get('positive') and val < .001 else f'{val:.4f}'
+            assert problems.matches(rounded.replace('.',','),val,spec)
+            assert not any(problems.matches(x,val,spec) for x in ['',None,'inf','nan',val+2])
             assert len(hints)==3
             ex=problems.problem(k,seed,i,example=True)[0]
             assert ex['variables']!=q['variables']
@@ -588,6 +590,34 @@ def test_case_questions_and_api(tmp_path):
     runs=s.api('course',{})['caseRuns']
     assert len(runs)==2 and runs[0]['type']=='check' and runs[0]['verdict']['passed'] is True
     assert len(s.api('report',{})['caseRuns'])==2
+
+
+def test_parallel_page_start(tmp_path):
+    """Two tabs can establish their resource connections before dispatch starts."""
+    import http.client
+    import threading
+    from mlcourse.server import create_server
+
+    server=create_server(tmp_path)
+    worker=threading.Thread(target=server.serve_forever,daemon=True)
+    connections=[]
+    try:
+        for resource in ('/', '/app.js', '/app.css', '/report.js', '/plots.js', '/labforms.js')*2:
+            conn=http.client.HTTPConnection(*server.server_address,timeout=10)
+            connections.append(conn)
+            conn.request('GET',resource)
+        worker.start()
+        for conn in connections:
+            response=conn.getresponse()
+            assert response.status==200 and response.read()
+    finally:
+        for conn in connections:
+            conn.close()
+        if worker.is_alive():
+            server.shutdown()
+            worker.join()
+        server.server_close()
+        server.service.jobs.close()
 
 
 def test_job_files_security_and_storage_plot_cleanup(tmp_path):

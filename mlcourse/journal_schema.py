@@ -13,9 +13,9 @@ LEARNING = set('study task_start help assessment completion diagnostic poe mini 
 CLIENT_KINDS = set('enter leave screen tab click toggle set beat error api-error katex freeze longtask burst show hide '
                    'render print dataset help task_start poe mini study'.split())
 OPS = set('course profile scene diagnostic report reset storage open new stop-active stop draft run save job '
-          'review hint transfer check pin reflection remember source folder demo forecast prep '
+          'review hint transfer check pin reflection remember source folder demo forecast prep previous_edition '
           'case case_check update update-page shutdown'.split())
-PRIVATE_OPS = set('hint diagnostic review transfer check reflection forecast case_check prep'.split())
+PRIVATE_OPS = set('hint diagnostic review transfer check reflection forecast case_check prep previous_edition'.split())
 SECTIONS = set('home map labs cases history demo help chapter lesson'.split())
 STATUS = set('ok error cancelled timeout running skipped'.split())
 OUTCOME = set('correct wrong technical skipped invalid'.split())

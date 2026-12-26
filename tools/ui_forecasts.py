@@ -1,12 +1,44 @@
 """Exercise all prediction cards from fresh, repeated and manually edited states."""
 from pathlib import Path
 import json
+import math
 import platform
+import re
 import sys
 import subprocess
 from datetime import datetime
 from tools.reading import visit
+from tools.forecast_reference import (
+    DIRECTIONS, SECOND, check_example, explanation_index, references,
+)
 from mlcourse.experiments import POE
+
+
+def answer(page, ref):
+    """Choose independently reviewed answers and verify what the learner sees."""
+    key = ref['lesson']
+    card = page.locator('#poeCard')
+    assert ref['question'] in card.inner_text(), key
+    label = DIRECTIONS[ref['trend']]
+    if key in SECOND:
+        page.select_option('#secondPrediction', label=DIRECTIONS[SECOND[key][3]])
+    card.get_by_role('button', name=label, exact=True).click()
+    observed = page.locator('#judgement > p').first.inner_text()
+    prefix = f"Прогноз совпал. {ref['metric']} · {label}: было "
+    assert observed.startswith(prefix), (key, observed)
+    numbers = re.match(r'([-+0-9,e]+), стало ([-+0-9,e]+)', observed[len(prefix):])
+    assert numbers, (key, observed)
+    for text, field in zip(numbers.groups(), ('before', 'after')):
+        # Six significant figures in plots.js, with a decimal comma.
+        value = float(text.replace(',', '.'))
+        assert math.isclose(value, float(ref[field]), rel_tol=6e-6, abs_tol=1e-8), (key, observed)
+    if key in SECOND:
+        name, first, last, _ = SECOND[key]
+        assert f'{name} · {first} → {last} ✓' in observed, (key, observed)
+    options = page.locator('#judgement button[data-explain]')
+    options.nth(explanation_index(ref, options.all_inner_texts())).click()
+    outcome = page.inner_text('#explainOutcome')
+    assert 'Верное объяснение' in outcome and ref['feedback'] in outcome, (key, outcome)
 
 
 def hold_scene(page):
@@ -25,6 +57,8 @@ def hold_scene(page):
 
 
 def verify():
+    expected = references()
+    assert expected.keys() == POE.keys()
     dest=Path("artifacts")/datetime.now().strftime("predictions-%Y%m%d-%H%M%S")
     dest.mkdir(parents=True)
     with visit() as (page,go):
@@ -61,17 +95,14 @@ def verify():
                 result=request.value.json()
                 a,b=(result[x] for x in ('before','after'))
                 m=spec['metric']
-                assert a['state']!=b['state'] and all(isinstance(s['metrics'][m],(float,int)) for s in (a,b)),key
+                check_example(expected[key],spec,result)
                 if delayed:
                     page.wait_for_selector('#poeCard')
                     seq=page.get_attribute('#graphic','data-render-seq')
                     page.evaluate("""()=>{window.releaseScene();delete window.releaseScene
                         return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))) }""")
                     assert page.get_attribute('#graphic','data-render-seq')==seq,'Stale redraw replaced forecast'
-                if spec.get('secondMetric'):page.select_option('#secondPrediction','0')
-                page.click('#poeCard [data-v="1"]')
-                page.click('#judgement [data-explain="%s"]'%spec['correctExplain'])
-                assert 'Верное объяснение' in page.inner_text('#explainOutcome'),key
+                answer(page,expected[key])
                 row=[a['state'],b['state'],a['metrics'][m],b['metrics'][m],page.inner_text('#poeCard')]
                 if rows:assert rows[0]==row,key
                 rows.append(row)
