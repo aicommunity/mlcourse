@@ -155,7 +155,7 @@ def test_examples_and_invalid_solutions(capsys):
         assert capsys.readouterr().out.strip()==item['output'].strip(),k
         for seed in [0,7,42]:
             _,x,*_=pb.problem(k,seed,2)
-            tests=pb.harness(k,seed).replace('from solution import solve','')
+            tests=pb.checks(k,seed)
             for bad in (x,[x],True,math.nan):
                 with pytest.raises(ValueError):
                     exec(tests,{'solve':lambda **kwargs:bad})

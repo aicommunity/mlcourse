@@ -11,7 +11,7 @@ from mlcourse.courseware import UNITS, model
 def trial(key, body, seed):
     scope = {"__name__": "submission"}
     exec(labs.LABS[key]["starter"].replace("return None", body), scope)
-    exec(labs.harness(key, seed).replace("from solution import solve", ""), scope)
+    exec(labs.checks(key, seed), scope)
 
 
 MUTANTS = [

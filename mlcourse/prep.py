@@ -107,4 +107,4 @@ def exercises(unit):
 
 def harness(item, seed, variant):
     return ("from mlcourse.prep_check import run\n"
-            f"run({item!r}, {seed}, {variant})\n")
+            f"run({item!r}, {seed}, {variant}, __file__)\n")

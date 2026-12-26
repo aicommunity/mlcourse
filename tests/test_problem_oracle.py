@@ -370,11 +370,11 @@ def test_code_bank_coverage_and_harness():
             assert q['codeRequired'] is True
             assert any(isinstance(val, list) for val in q['variables'].values()), key
             st = problems.starter(key, seed)
-            hr = problems.harness(key, seed)
+            hr = problems.checks(key, seed)
             ns = {}
             exec(st.replace('result = None', 'result = ' + expr), ns)
             hr_ns = {'solve': ns['solve']}
-            exec(hr.replace('from solution import solve', ''), hr_ns)
+            exec(hr, hr_ns)
             assert problems.matches(hr_ns['result'], expected)
 
 
@@ -533,7 +533,7 @@ def test_python_harness_respects_domains():
         scope={}
         exec(source,scope)
         with pytest.raises(ValueError,match='Проверьте формулу'):
-            exec(problems.harness(key,seed).replace('from solution import solve',''),scope)
+            exec(problems.checks(key,seed),scope)
 
 
 @pytest.mark.parametrize("conversion", [
@@ -547,7 +547,7 @@ def test_python_harness_rejects_nonreal_and_nonintegral_counts(conversion):
     scope={}
     exec(source.replace("return result","return "+conversion),scope)
     with pytest.raises(ValueError,match="Проверьте формулу"):
-        exec(problems.harness(key,seed).replace("from solution import solve",""),scope)
+        exec(problems.checks(key,seed),scope)
 
 
 @pytest.mark.parametrize("key,seed,stage", [
@@ -572,7 +572,7 @@ def test_small_positive_code_rejects_nonpositive_results(key,seed):
     assert 0 < expected < 2e-5
     expr=problems.BANK[key][1][2][1]
     source=problems.starter(key,seed).replace("result = None","result = "+expr)
-    harness=problems.harness(key,seed).replace("from solution import solve","")
+    harness=problems.checks(key,seed)
     scope={}
     exec(source,scope)
     exec(harness,scope)

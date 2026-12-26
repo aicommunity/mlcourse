@@ -1,4 +1,7 @@
 """Small independent assignments. Test inputs differ from the demonstration."""
+from .submission import checker_script
+
+
 LABS={}
 
 
@@ -7,8 +10,11 @@ def lab(i,number,task,starter,checks):
 
 
 def harness(key,seed):
+    return checker_script(checks(key,seed))
+
+
+def checks(key,seed):
     return '''import numpy as np
-from solution import solve
 from mlcourse.datasets import xy
 rng=np.random.default_rng(%d)
 def same(got,want):
