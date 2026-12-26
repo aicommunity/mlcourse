@@ -7,7 +7,8 @@ from tools.review_summary import summarize
 
 
 def test_retake_decisions():
-    historical, previous, current = editions().values()
+    versions = editions()
+    historical, previous, current = (versions[v] for v in ('0.0.1','0.0.2','0.0.3'))
     assert len(current) == len(previous) == len(historical) == 134
     assert {k for k in previous if previous[k]!=historical[k]} == {
         '00.01','00.02','00.03','00.04','01.09','02.08','03.05','08.06','P.12'}
@@ -15,6 +16,7 @@ def test_retake_decisions():
         '01.09','02.08','03.08','04.05','11.09','11.10','P.02'}
     actual = inventory()
     validate(actual,'working')
+    assert versions['working'] == current
     for change in (['unexpected','topic'],[actual['01.02'][0],'new-topic']):
         with pytest.raises(ValueError,match=r'01\.02'):
             validate({**actual,'01.02':change},'working')

@@ -138,8 +138,13 @@ def build(path=None, *, local=False):
         z.writestr('wheels.sha256',''.join(f'{digest(dep)}  {dep.name}\n' for dep in sorted(deps)))
         z.write(LOCK,'requirements.lock')
         z.write(wheel,wheel.name)
-        for doc in ('README.md','THIRD_PARTY_NOTICES.md','docs/TEACHER.md','docs/PILOT.md','docs/PRACTICE_METHODS.ru.md'):
+        for doc in ('README.md','THIRD_PARTY_NOTICES.md','docs/TEACHER.md',
+                    'docs/PRACTICE_METHODS.ru.md','docs/RELEASE_003.ru.md','installer/README.md'):
             z.write(ROOT/doc,doc)
+        # Keep follow-up tasks and scoring keys out of student installations.
+        z.writestr('docs/PILOT.md',f'# Пробное занятие\n\nМатериалы ведущего, ведомости и две раздатки '
+                   f'находятся в отдельном архиве MLCourse-{version}-Teacher.zip. '
+                   'Откройте index.html в распакованном архиве.\n')
     for variant in ('Lite','Offline'):
         setup=OUT/f'MLCourse-{version}-{variant}-x64.exe'
         if variant=='Offline':

@@ -170,7 +170,7 @@ def verify(home, source, target):
             key = row['unit']
             entry = s.api('open',dict(unit=key))
             assert entry['attempt']['id'] != row['id'] and not entry['draft']
-            if target == 'working':
+            if target not in ('0.0.1','0.0.2'):
                 archived = s.api('previous_edition',dict(unit=key,aid=entry['attempt']['id'],previous=row['id']))
                 assert archived['revision'] == row['revision']
                 assert archived['draft']['editor']['text'] == '# unsaved '+key
@@ -209,7 +209,9 @@ def check(old, target=ROOT, preview=False):
                               capture_output=action=='inventory',check=True,encoding='utf8')
     def inspect(tree, working=False):
         result = json.loads(invoke(tree,'inventory').stdout)
-        label = 'working' if working else result['version']
+        label = result['version']
+        if working and editions()['working'] != editions().get(label):
+            label = 'working'
         validate(result['items'],label)
         return label, result['items']
     source, before = inspect(old)
