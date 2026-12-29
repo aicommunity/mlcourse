@@ -15,3 +15,5 @@ node_modules/
 .vscode/
 .idea/
 .installer-cache/
+# Participants' names, reports and activity journals stay on this machine.
+/reviews/

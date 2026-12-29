@@ -3,7 +3,10 @@ from copy import deepcopy
 from math import isclose
 from pathlib import Path
 from random import Random
+import sys
 import traceback
+
+from .submission import load_solve
 
 
 def cases(item, seed, variant):
@@ -95,10 +98,11 @@ def compare(got, expected):
         raise Mistake('value',f'Получено {got!r}.\nОжидается {expected!r}.')
 
 
-def run(item, seed, variant):
+def run(item, seed, variant, check_file=None):
     from .prep import TASKS
     try:
-        from solution import solve
+        # Older saved check.py scripts pass only the first three arguments.
+        solve = load_solve(check_file if check_file is not None else sys.argv[0])
     except SyntaxError:
         traceback.print_exc()
         print('PREP:syntax')

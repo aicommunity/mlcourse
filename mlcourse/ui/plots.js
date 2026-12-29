@@ -1,3 +1,5 @@
+import {frameFor,snapshotView,visibleHandles} from './viewport.js'
+
 export const esc=x=>String(x??'').replace(/[<>"'&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[c]))
 export const num=x=>x==null?'не определено':typeof x==='number'?String(+x.toPrecision(6)).replace('.',','):esc(x)
 export const color=i=>i<0?'#88969b':['#087a69','#cf5728','#4964ac','#9d508f','#ac7616','#528594','#6e8068','#aa3561','#253d77','#775235','#038497','#633f75'][i%12]
@@ -13,7 +15,7 @@ const path=(d,stroke='#94aaa4',w=1,a={})=>tag('path',{d,fill:'none',stroke,'stro
 const svg=(body,h=320,cls='',attr={})=>tag('svg',{viewBox:`0 0 600 ${h}`,class:'plot '+cls,'aria-label':'Схема вычисления',...attr},body)
 
 export function isIsometric(key){
- return /^(11\.01|02\.0[12456]|03\.0[1-5]|04\.0[1-5]|05\.0[12]|X\.07|06\.0[5-8]|07\.|X\.0[13]|X\.1[345]|P\.0[2479])/.test(key||'')
+ return /^(11\.01|02\.0[12456]|03\.0[1-5]|04\.0[1-5]|05\.0[12]|06\.0[5-8]|07\.|X\.0[1357]|X\.1[345]|P\.0[2479])/.test(key||'')
 }
 
 const heatImageCache=new Map()
@@ -145,14 +147,13 @@ function bars(values,active,scale,selection){
  return '<div class="bars">'+values.map(([k,v],i)=>`<div class="${i===active?'highlight':''}"><span>${esc(k)}</span><b style="background:${color(selection&&(i<selection[0]||i>=selection[1])?-1:v<0?1:0)};width:${100*Math.abs(v)/max}%"></b><em>${num(v)}</em></div>`).join('')+'</div>'
 }
 
-export function buildCartesianParts(s,edit=false,isometric=false){
- let pts=s.points||[],curves=s.lines||[],coords=[...pts,...curves.flatMap(l=>l.xy),...(s.centers||[]),...(s.focus?[s.focus]:[])].filter(([a,b])=>a!==null&&b!==null)
- if(!coords.length&&!s.heat)return null
- function bounds(v){
-  let a=Math.min(...v),b=Math.max(...v),pad=(b-a)*.09||1
-  return [a-pad,b+pad]
- }
- let [x0,x1,y0,y1]=s.bounds||s.heat?.bounds||[...bounds(coords.map(z=>z[0])),...bounds(coords.map(z=>z[1]))]
+export function buildCartesianParts(s,edit=false,isometric=false,view=null,slot='main',key=''){
+ const pts=s.points||[],curves=s.lines||[]
+ if(!pts.length&&!curves.length&&!s.heat&&!s.centers?.length&&!s.focus)return null
+ const {bounds,exits}=frameFor(s,view,slot,key,isometric)
+ if(!bounds)return null
+ const [x0,x1,y0,y1]=bounds
+ if(s.lineHandles)s={...s,lineHandles:visibleHandles(s.lineHandles,bounds)}
  const scale=Math.min(530/(x1-x0),275/(y1-y0))
  const width=isometric?scale*(x1-x0):530,height=isometric?scale*(y1-y0):275
  const left=315-width/2,top=156.5-height/2,bottom=top+height,right=left+width
@@ -177,9 +178,12 @@ export function buildCartesianParts(s,edit=false,isometric=false){
      dataURL=c.toDataURL()
      lruSet(heatImageCache,heatKey,dataURL)
    }
-   heatLayer=tag('image',{x:left,y:top,width,height,preserveAspectRatio:'none',href:dataURL})
+   // Raster and contours keep the domain on which they were sampled.
+   const [xMin,xMax,yMin,yMax]=s.heat.bounds||s.bounds||bounds
+   const hx=X(xMin),hy=Y(yMax),hw=X(xMax)-hx,hh=Y(yMin)-hy
+   heatLayer=tag('image',{x:hx,y:hy,width:hw,height:hh,preserveAspectRatio:'none',href:dataURL})
    if(s.continuous){
-     const cKey=`${heatKey}:${left.toFixed(2)}:${top.toFixed(2)}:${width.toFixed(2)}:${height.toFixed(2)}`
+     const cKey=[heatKey,hx,hy,hw,hh].join(':')
      let contours=contourCache.get(cKey)
      if(!contours){
        contours=''
@@ -193,7 +197,7 @@ export function buildCartesianParts(s,edit=false,isometric=false){
              const b=(a+1)%4
              if((values[a]<level)===(values[b]<level))continue
              const r=(level-values[a])/(values[b]-values[a])
-             contour+=(draw?'L':'M')+(left+width*(j+x[a]+r*(x[b]-x[a]))/(z[i].length-1))+' '+(bottom-height*(i+y[a]+r*(y[b]-y[a]))/(z.length-1))
+             contour+=(draw?'L':'M')+(hx+hw*(j+x[a]+r*(x[b]-x[a]))/(z[i].length-1))+' '+(hy+hh-hh*(i+y[a]+r*(y[b]-y[a]))/(z.length-1))
              draw=!draw
            }
          }
@@ -205,7 +209,7 @@ export function buildCartesianParts(s,edit=false,isometric=false){
    }
  }
  function ticks(a,b){
-   const target=(b-a)/6,base=10**Math.floor(Math.log10(target))
+   const target=isometric?Math.max((x1-x0)/9,(y1-y0)/6):(b-a)/6,base=10**Math.floor(Math.log10(target))
    const step=base*([1,2,2.5,5,10].find(f=>f*base>=target)||10)
    const start=Math.ceil(a/step-1e-10)
    return Array.from({length:Math.max(0,Math.floor(b/step+1e-10)-start+1)},(_,i)=>+((start+i)*step).toPrecision(6))
@@ -235,17 +239,17 @@ export function buildCartesianParts(s,edit=false,isometric=false){
      if(x===null||y===null){start=true;continue}
      d+=(start?'M':'L')+X(x)+' '+Y(y);start=false
    }
-   if(s.surface){
+   if(l.dashed){
+     curvesLayer+=path(d,color(l.color??i),2,{'stroke-dasharray':'6 4','stroke-opacity':.75})
+   }else if(s.surface){
      curvesLayer+=path(d,'white',6)+path(d,'#be4317',3.3)
      for(let [x,y] of l.xy)curvesLayer+=tag('circle',{cx:X(x),cy:Y(y),r:3.6,fill:'#be4317',stroke:'white'})
-   }else if(l.dashed){
-     curvesLayer+=path(d,color(l.color??i),2,{'stroke-dasharray':'6 4','stroke-opacity':.75})
    }else if(l.faint){
      curvesLayer+=path(d,color(l.color??i),1.5,{'stroke-opacity':.38});if(!l.label)return
    }else{
      curvesLayer+=path(d,color(l.color??i),2.6)
    }
-   legend+=`<span><i class="swatch line" style="background:${s.surface?'#be4317':color(l.color??i)}"></i>${esc(l.label)}</span>`
+   legend+=`<span><i class="swatch line" style="background:${s.surface&&!l.dashed?'#be4317':color(l.color??i)}"></i>${esc(l.label)}</span>`
  })
  const cursorItems=[]
  if(s.cursor!=null){
@@ -328,6 +332,13 @@ export function buildCartesianParts(s,edit=false,isometric=false){
  const trim=isometric?Math.max(0,Math.min(left-55,600-right-30)):0
  const viewBox=`${trim} 0 ${600-2*trim} ${h}`
  const boundsArr=[x0,x1,y0,y1,left,width,bottom,height]
+ const arrows=[[left+2,top+height/2,180],[right-2,top+height/2,0],
+               [left+width/2,bottom-2,90],[left+width/2,top+2,-90]]
+ for(const side of exits){
+   const [x,y,angle]=arrows[side]
+   markersLayer+=tag('path',{class:'plot-exit',d:'M0 0L-11 -7V7Z',transform:`translate(${x} ${y}) rotate(${angle})`,
+     fill:'#ae3e08',stroke:'white','stroke-width':1.5,'pointer-events':'none'})
+ }
  const boundsJson=JSON.stringify(boundsArr)
  const cls=(edit?'edit ':'')+(hasDirectDrag?'interactive':'')
  const layers={
@@ -368,8 +379,8 @@ function renderCartesianHtml(parts,slot='main',seq=null){
  return `<div class="plot-wrap" data-slot="${esc(slot)}">${svg(svgBody,parts.h,parts.cls,attr)}<div class="legend" data-h="${hashStr(parts.legend)}">${parts.legend}</div>${seq!=null?'<div class="plot-tooltip" hidden></div>':''}</div>`
 }
 
-export function cartesian(s,edit=false,isometric=false){
- const parts=buildCartesianParts(s,edit,isometric)
+export function cartesian(s,edit=false,isometric=false,view=snapshotView(s)){
+ const parts=buildCartesianParts(s,edit,isometric,view)
  if(!parts)return ''
  return renderCartesianHtml(parts)
 }
@@ -404,7 +415,7 @@ export function surface(s,angle=64){
  return svg(html,440,'surface',{'aria-label':'Траектория на поверхности Q(x, y)'})
 }
 
-function buildBlocks(s,edit,key,angle){
+function buildBlocks(s,edit,key,angle,view){
  const iso=isIsometric(key)
  const blocks=[]
  if(s.ribbon){
@@ -417,7 +428,7 @@ function buildBlocks(s,edit,key,angle){
  if(s.preview){
    blocks.push({id:'preview',kind:'html',html:'<h3>'+(s.preview.title||('Строки '+s.preview.first+'–'+(s.preview.first+s.rows.length-1)))+'</h3>'+table(s.columns,s.rows,s.active)})
  }
- const mainParts=buildCartesianParts(s,edit,iso)
+ const mainParts=buildCartesianParts(s,edit&&s.editableCount!==0,iso,view,'main',key)
  if(s.surface){
    blocks.push({id:'landscape',kind:'landscape',mainParts,surfaceHtml:surface(s,angle)})
  }else if(mainParts){
@@ -438,11 +449,12 @@ function buildBlocks(s,edit,key,angle){
  if(s.tree)blocks.push({id:'tree',kind:'html',html:tree(s.tree)})
  if(s.dendro)blocks.push({id:'dendro',kind:'html',html:dendro(s.dendro)})
  if(s.inset){
-   const insetParts=buildCartesianParts({points:s.inset.map(p=>[...p,0]),focus:s.insetFocus},false,false)
+   const insetParts=buildCartesianParts({points:s.inset.map(p=>[...p,0]),focus:s.insetFocus},false,false,view,'inset',key)
    if(insetParts)blocks.push({id:'inset',kind:'cartesian',slot:'inset',heading:'Покрытие правил · n по горизонтали, p по вертикали',parts:insetParts})
  }
  if(s.comparison){
-   const compParts=buildCartesianParts(s.comparison,false,!!s.clusterMode&&!s.comparison.axes)
+   const samePlane=!!s.clusterMode&&(!s.comparison.axes||s.comparison.clusterMode)
+   const compParts=buildCartesianParts(s.comparison,false,samePlane,view,'comparison',key)
    if(compParts)blocks.push({id:'comparison',kind:'cartesian',slot:'comparison',heading:s.comparison.title,parts:compParts})
  }
  if(s.distances)blocks.push({id:'distances',kind:'html',html:'<h3>Расстояния между текущими группами</h3>'+matrix(s.distances.values,null,s.distances.axes)})
@@ -466,7 +478,7 @@ function buildBlocks(s,edit,key,angle){
 }
 
 export function charts(s,edit,key,angle){
- return buildBlocks(s,edit,key,angle).map(b=>{
+ return buildBlocks(s,edit,key,angle,snapshotView(s)).map(b=>{
    if(b.kind==='landscape')return `<div class="landscape"><div><strong>Поверхность Q(x, y)</strong><div class="mesh">${b.surfaceHtml}</div></div><div><strong>Вид сверху</strong>${b.mainParts?renderCartesianHtml(b.mainParts,'main'):''}</div></div>`
    if(b.kind==='cartesian')return (b.heading?`<h3>${esc(b.heading)}</h3>`:'')+renderCartesianHtml(b.parts,b.slot)
    return b.html
@@ -634,8 +646,9 @@ function attachCrosshair(wrap){
  svgEl.addEventListener('pointercancel',hide)
 }
 
-export function renderCharts(container,s,edit,key,angle,seq){
- const blocks=buildBlocks(s,edit,key,angle)
+export function renderCharts(container,s,edit,key,angle,seq,view){
+ if(view){view.exits=[];view.state=s.state}
+ const blocks=buildBlocks(s,edit,key,angle,view)
  const sig=blocks.map(b=>b.id).join('|')
  if(container.dataset.layoutSig===sig){
    let ok=true

@@ -67,9 +67,14 @@ def verify():
         # A cold run includes model fitting and may share a CPU with the package checks.
         # Wait on the completed frame and response, never on a presumed redraw delay.
         page.set_default_timeout(60000)
-        evidence=dict(commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
+        # A source archive has no .git directory and may be unpacked inside
+        # another repository. Never attribute its results to the parent repo.
+        root = Path(__file__).resolve().parents[1]
+        commit = (subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip()
+                  if (root/".git").exists() else None)
+        evidence=dict(commit=commit,
                       os=platform.platform(),browser=page.context.browser.version,
-                      viewport=page.viewport_size,mode="checkout",theme="default",seed=0,lessons={})
+                      viewport=page.viewport_size,mode="checkout" if commit else "archive",theme="default",seed=0,lessons={})
         for key,spec in POE.items():
             go(key)
             rows=evidence['lessons'][key]=[]

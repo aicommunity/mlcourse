@@ -1228,7 +1228,7 @@ title = "Python · журнал измерений"
 module = "Лабораторные работы"
 route = "lab"
 minutes = 90
-requires = ["00.03"]
+requires = ["00.02"]
 lab_topics = ["00.02", "00.03"]
 slides = []
 

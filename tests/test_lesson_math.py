@@ -5,6 +5,7 @@ explicit for fitted classifiers, rounded probabilities and numerical integration
 """
 
 from math import exp, hypot, log, log1p, log2, pi, sqrt, tanh
+from sys import maxsize
 
 import numpy as np
 import pytest
@@ -20,7 +21,7 @@ def test_lesson_math(k):
     m = c.model(k)
     st = m.create({}, seed=0)
     zz = m.evaluate(st)
-    end = min(m.steps, zz.get("stepLimit", m.steps))
+    end = zz.get("stepLimit", m.steps)
     data = [zz] + [m.evaluate(m.apply(st, {"t": i})) for i in sorted({end // 2, end} - {0})]
     for a in data:
         i = a["state"]["t"]
@@ -402,7 +403,9 @@ def test_lesson_math(k):
         edge_state = m.create(params, seed=12)
         # A sweep can start at its maximum. Some algorithms discover the
         # last valid iteration only upon reaching convergence or a divergent step.
-        last = m.evaluate(m.apply(edge_state, {"t": m.steps}))
+        # A larger data set can have more observations than the default.
+        # Probe beyond the end and require restore to pick the actual last step.
+        last = m.evaluate(m.apply(edge_state, {"t": maxsize}))
         limit = last.get("stepLimit", m.steps)
         assert last["state"]["t"] == limit, (k, params, last["state"], limit)
         for step in sorted({0, limit // 2, limit}):

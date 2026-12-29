@@ -138,13 +138,14 @@ def build(path=None, *, local=False):
         z.writestr('wheels.sha256',''.join(f'{digest(dep)}  {dep.name}\n' for dep in sorted(deps)))
         z.write(LOCK,'requirements.lock')
         z.write(wheel,wheel.name)
+        release_notes='docs/RELEASE_'+version.replace('.','')+'.ru.md'
         for doc in ('README.md','THIRD_PARTY_NOTICES.md','docs/TEACHER.md',
-                    'docs/PRACTICE_METHODS.ru.md','docs/RELEASE_003.ru.md','installer/README.md'):
+                    'docs/PRACTICE_METHODS.ru.md',release_notes,'installer/README.md'):
             z.write(ROOT/doc,doc)
         # Keep follow-up tasks and scoring keys out of student installations.
-        z.writestr('docs/PILOT.md',f'# Пробное занятие\n\nМатериалы ведущего, ведомости и две раздатки '
-                   f'находятся в отдельном архиве MLCourse-{version}-Teacher.zip. '
-                   'Откройте index.html в распакованном архиве.\n')
+        z.writestr('docs/PILOT.md','# Пробное занятие\n\nМатериалы ведущего, ведомости и две раздатки '
+                   'не входят в установку. Они опубликованы в [репозитории курса]'
+                   '(https://github.com/aicommunity/mlcourse/blob/main/docs/PILOT.md).\n')
     for variant in ('Lite','Offline'):
         setup=OUT/f'MLCourse-{version}-{variant}-x64.exe'
         if variant=='Offline':

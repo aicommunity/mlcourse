@@ -240,7 +240,7 @@ def errors(rng,t,e,view,slope,b,noise):
         k=min(t,len(x)-1)
         grid=np.linspace(-3,3,61)
         return scene('Отступ объекта','Модель выдаёт оценку s(x)=wx+b, класс — её знак. Отступ M=y·s(x): знак говорит, верен ли ответ, модуль — насколько он уверен. Пороговая потеря считает только ошибки, гладкая логистическая наказывает и малый положительный отступ.',
-            rf'M_{{{k+1}}}=y\,s(x)={y[k]:+d}\cdot({s[k]:.2f})={m[k]:.2f}',
+            rf'M_{{{ids[k]+1}}}=y\,s(x)={y[k]:+d}\cdot({s[k]:.2f})={m[k]:.2f}',
             {'Ошибок [M<0]':int(np.sum(m<0)),'Средняя логистическая потеря':np.mean(log),'Отступ выбранного':m[k]},
             ['x','y','s(x)','M','[M<0]','ln(1+e⁻ᴹ)'],zip(x,y,s,m,(m<0).astype(int),log),active=k,ids=ids,dotParam='__t__',stepLimit=len(x)-1,
             points=np.c_[x,y,y01],classNames=['−1','+1'],
@@ -258,7 +258,7 @@ def errors(rng,t,e,view,slope,b,noise):
     xlo,xhi=min(-.2,float(x.min())),max(5.2,float(x.max()))
     grid=np.linspace(xlo,xhi,2)
     return scene('Цена отклонения','Кольцо отмечает выбранное измерение. Перетащите любую точку, чтобы создать выброс, или двигайте концы прямой вручную, сравнивая MAE и MSE.',
-        rf'r_{{{k+1}}}\approx {y[k]:.4f}-({fit[k]:.2f})\approx {r[k]:.4f}',
+        rf'r_{{{ids[k]+1}}}\approx {y[k]:.4f}-({fit[k]:.2f})\approx {r[k]:.4f}',
         {'MAE':np.mean(abs(r)),'MSE':np.mean(r**2),'Остаток':r[k],'Доля суммы квадратов':r[k]**2/(r@r) if r@r else None},
         ['x','y','Прогноз','|r|','r²'],zip(x,y,fit,abs(r),r*r),ids=ids,regression=True,dotParam='__t__',stepLimit=len(x)-1,
         points=np.c_[x,y,np.zeros(len(x))],links=[[[x[j],y[j]],[x[j],fit[j]]] for j in range(len(x))],
@@ -314,7 +314,18 @@ def generalize(rng,t,e,M,task,n,noise,truth,sample,final):
     tx,ty=train_pts[:,0],train_pts[:,1]
     u=np.linspace(.0025,.9975,200)
     val=f(u)+rng.normal(0,noise,len(u))
-    fits=[np.polynomial.Polynomial.fit(tx,ty,k) for k in degrees]
+    # Scaling a collapsed domain can amplify rounding noise to huge powers.
+    # Pick the constant least-squares solution explicitly, including at the
+    # precision limit of the editable plot, without changing the selected M.
+    span=np.ptp(tx)
+    collapsed=span<=np.sqrt(np.finfo(float).eps)*max(1.,np.max(abs(tx)))
+    if collapsed:
+        fits=[np.polynomial.Polynomial([ty.mean()])]*len(degrees)
+        deficient=[]
+    else:
+        results=[np.polynomial.Polynomial.fit(tx,ty,k,full=True) for k in degrees]
+        fits=[model for model,_ in results]
+        deficient=[k for k,(_,info) in enumerate(results) if info[1]<k+1]
     scores=[[k,np.mean((ty-m(tx))**2),np.mean((val-m(u))**2)] for k,m in zip(degrees,fits)]
     m=fits[M]
     test=np.random.default_rng(81459).uniform(0,1,200)
@@ -322,7 +333,13 @@ def generalize(rng,t,e,M,task,n,noise,truth,sample,final):
     curve_x=np.linspace(0,1,401)
     all_pts=np.r_[np.c_[tx,ty,np.zeros(len(tx))],np.c_[u[::10],val[::10],np.ones(20)]]
     all_ids=train_ids+[1000+j for j in range(20)]
-    return scene('От константы к полиному','Шаг или клик на нижнем графике меняет степень M. Синие точки можно двигать и добавлять прямо на графике; оранжевые квадраты — проверочная выборка. Рост ошибки валидации при падении ошибки обучения указывает на переобучение.',
+    summary='Шаг или клик на нижнем графике меняет степень M. Синие точки можно двигать и добавлять прямо на графике. Оранжевые квадраты образуют проверочную выборку. Рост ошибки валидации при падении ошибки обучения указывает на переобучение.'
+    if collapsed:
+        summary+=(' Все x совпадают.' if span==0 else ' Значения x почти совпадают. Для устойчивости считаем их одинаковыми.')
+        summary+=' При M ≥ 1 коэффициенты по одному x нельзя определить однозначно. Показано постоянное решение, равное среднему y обучающих точек. Раздвиньте точки по горизонтали.'
+    elif deficient:
+        summary+=f' При M ≥ {deficient[0]} коэффициенты по этим точкам нельзя определить однозначно. Показано одно из решений. Добавьте точки с разными x или уменьшите степень.'
+    return scene('От константы к полиному',summary,
         rf'y(x,w)=\sum_{{j=0}}^{{{M}}}w_jx^j',{'MSE обучения':scores[M][1],'MSE валидации':scores[M][2],'Контроль без шума':np.mean((m(test)-f(test))**2) if final else 'скрыт'},
         ['Степень','Обучение','Валидация'],scores,activeRow=M,classNames=['Обучение','Валидация'],points=all_pts,ids=all_ids,editableCount=len(tx),regression=True,
         comparison=dict(title='Средняя квадратичная ошибка по степени полинома',lines=[curve('Обучение',degrees,train),curve('Валидация',degrees,valid)],

@@ -2,6 +2,7 @@ import json
 import pytest
 
 from mlcourse.server import Service
+from mlcourse import __version__
 from tools.check_upgrade import editions,inventory,validate
 from tools.review_summary import summarize
 
@@ -16,7 +17,8 @@ def test_retake_decisions():
         '01.09','02.08','03.08','04.05','11.09','11.10','P.02'}
     actual = inventory()
     validate(actual,'working')
-    assert versions['working'] == current
+    assert versions['0.0.4'] == current
+    assert versions['working'] == versions[__version__] == versions['0.0.4']
     for change in (['unexpected','topic'],[actual['01.02'][0],'new-topic']):
         with pytest.raises(ValueError,match=r'01\.02'):
             validate({**actual,'01.02':change},'working')

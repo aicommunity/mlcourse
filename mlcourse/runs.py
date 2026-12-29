@@ -13,6 +13,19 @@ import uuid
 
 from . import process_tree
 from .journal_schema import exception_name
+from .submission import completion_file
+
+# Seconds for one program. On a slow computer, the first import of scikit-learn
+# alone can take more than 20. The Windows installer waits 65 for a running program.
+TIME_LIMIT = 60
+
+# A solution can exit normally during import or inside solve(). Require the
+# checker itself to reach its last line. Keep this out of student stdout, which
+# can be redirected or truncated and carries the numerical answer.
+_CHECK_COMPLETE = """
+from mlcourse.submission import completion_file as _completion_file
+_completion_file(__file__).touch()
+"""
 
 
 def _plots(folder):
@@ -27,6 +40,8 @@ class Jobs:
         self.home=Path(home)
         self.items={}
         self.lock=threading.Lock()
+        self._process_lock=threading.Lock()
+        self._active=None
 
     def start(self,key,aid,source,check='',attempt=None):
         with self.lock:
@@ -39,6 +54,7 @@ class Jobs:
             script='solution.py'
             if check:
                 script='check.py'
+                check+=_CHECK_COMPLETE
                 (folder/script).write_text(check,encoding='utf8')
             env=dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONUTF8='1',MPLBACKEND='Agg',
                      OMP_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1',MKL_NUM_THREADS='1',
@@ -59,17 +75,24 @@ class Jobs:
                     process.stdout.close()
                     raise
             self.items[jid]=item
+            with self._process_lock:
+                self._active=item
             item['worker']=threading.Thread(target=copy_context().run,args=(self.worker,item),daemon=True)
             item['worker'].start()
             return self.public(jid)
 
+    def _interrupt(self,item,reason):
+        # A child may still hold stdout after the original interpreter exits.
+        # Own the entire tree until both EOF and exit, with just one stop reason.
+        with self._process_lock:
+            if self._active is not item:return
+            self._active=None
+            item['reason']=reason
+            process_tree.stop(item['process'])
+
     def worker(self,item):
         p=item['process']
-        def timeout():
-            if p.poll() is None:
-                item['reason']='timeout'
-                process_tree.stop(p)
-        timer=threading.Timer(60 if item['unit'].startswith('P.') else 20,timeout)
+        timer=threading.Timer(TIME_LIMIT,lambda:self._interrupt(item,'timeout'))
         timer.daemon=True
         timer.start()
         try:
@@ -78,14 +101,29 @@ class Jobs:
                 buf=(buf+data)[-65536:]
                 item['output']=buf.decode('utf-8','replace')
             rc=p.wait()
-            status=item.get('reason') or ('ok' if rc==0 else 'error')
+            status='ok' if rc==0 else 'error'
         except OSError as err:
             item['output']+=str(err)
             status='error'
         finally:
             timer.cancel()
-            process_tree.close_descendants(p)
+            with self._process_lock:
+                if self._active is item:
+                    self._active=None
+                    process_tree.close_descendants(p)
             p.stdout.close()
+        status=item.get('reason',status)
+        if item['checking']:
+            try:
+                completion_file(item['folder']/'check.py').unlink()
+            except FileNotFoundError:
+                if status=='ok':
+                    status='error'
+                    item['output']+='\nПроверка не завершена. Убедитесь, что программа возвращает результат из solve и не завершает Python досрочно.\n'
+            except OSError as err:
+                if status=='ok':
+                    status='error'
+                    item['output']+='\nНе удалось подтвердить окончание проверки. '+str(err)+'\n'
         item['duration']=round(time.monotonic()-item['start'],3)
         # Remain busy until the durable result is visible, even with no polling tab.
         try:
@@ -115,10 +153,7 @@ class Jobs:
         return out
 
     def stop(self,jid):
-        j=self.items[jid]
-        if j['process'].poll() is None:
-            j['reason']='cancelled'
-            process_tree.stop(j['process'])
+        self._interrupt(self.items[jid],'cancelled')
         return self.public(jid)
 
     def close(self):

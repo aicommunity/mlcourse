@@ -10,6 +10,9 @@ from typing import Callable
 import numpy as np
 
 REGISTRY = {}
+# In these experiments t selects an observation (or its distance rank).
+# The default last index is not a bound after editing or switching data sets.
+POINT_STEPS = frozenset('01.04 02.01 02.04 03.05 04.01 04.03 04.04 04.08 05.01 08.01 X.01 X.03 X.05 X.07'.split())
 _POE_PATH = Path(__file__).resolve().parents[1] / 'course' / 'poe.json'
 POE = json.loads(_POE_PATH.read_text(encoding='utf8')) if _POE_PATH.exists() else {}
 
@@ -72,9 +75,40 @@ class Experiment:
             t=self.steps-pos if self.descending else pos
         return dict(seed=int(seed)%2**31, t=t, params=v, edits={})
 
+    def _step_limit(self, state):
+        if self.unit == '02.02':
+            # t is a count here. k can exceed the old 12-step timeline.
+            return state['params']['k']
+        if self.unit not in POINT_STEPS:
+            return self.steps
+        n = self.steps + 1
+        if self.unit == '01.04':
+            view = state['params']['view']
+            if view in (1, 2):
+                return 0
+            if view == 3:
+                n = 8
+        elif self.unit == '02.04':
+            from .neighbors import compact, blobs
+            data = state['params']['data']
+            if data:
+                n = len(compact() if data == 1 else blobs())
+        # Match points(): replacing an ID does not add a row, and deleting
+        # an unknown ID does not remove one. Restore also runs on autosave.
+        return max(0, len(_edited_rows(range(n), state['edits'])) - 1)
+
     def restore(self, snapshot):
         s = self.create(snapshot.get('params'), snapshot.get('seed',0))
-        t = min(self.steps, max(0, int(snapshot.get('t',0))))
+        if self.editable:
+            for i, point in list(snapshot.get('edits',{}).items())[:128]:
+                if point is None:
+                    s['edits'][str(int(i))] = None
+                else:
+                    x,y,c = point
+                    if not (abs(x) <= 100 and abs(y) <= 100 and c in (0,1,2)):
+                        raise ValueError("Проверьте координаты")
+                    s['edits'][str(int(i))] = [float(x),float(y),int(c)]
+        t = min(self._step_limit(s), max(0, int(snapshot.get('t',0))))
         if self.sweep:
             key=self.sweep
             lo,_,step=self.controls[key][2:]
@@ -85,15 +119,6 @@ class Experiment:
                 s['params'][key]=round(lo+pos*step,9)
         else:
             s['t']=t
-        if self.editable:
-            for i, point in list(snapshot.get('edits',{}).items())[:128]:
-                if point is None:
-                    s['edits'][str(int(i))] = None
-                else:
-                    x,y,c = point
-                    if not (abs(x) <= 100 and abs(y) <= 100 and c in (0,1,2)):
-                        raise ValueError("Проверьте координаты")
-                    s['edits'][str(int(i))] = [float(x),float(y),int(c)]
         return s
 
     def apply(self, state, action):
@@ -111,6 +136,13 @@ class Experiment:
         s = self.restore(state)
         rng = np.random.default_rng(s['seed'])
         model = self.calc(rng,s['t'],s['edits'],**s['params'])
+        # Added points survive switching sample sets. Keep their IDs distinct
+        # from every original observation, including the currently hidden ones.
+        if self.unit in ('02.02', '02.04'):
+            from .neighbors import blobs
+            model['reservedIds'] = len(blobs())
+        elif self.unit == '01.04':
+            model['reservedIds'] = 8
         if self.unit=='03.13' and s['params'].get('view')==2:
             model['axes']=('Номер строки','Ответ y')
         elif 'axes' in model:
@@ -127,7 +159,7 @@ class Experiment:
         if self.unit in POE and 'poe' not in model:
             model['poe']=POE[self.unit]
         if 'stepLimit' in model:
-            model['stepLimit']=min(self.steps,max(0,int(model['stepLimit'])))
+            model['stepLimit']=min(self._step_limit(s),max(0,int(model['stepLimit'])))
             if s['t']>model['stepLimit']:
                 return self.evaluate({**s,'t':model['stepLimit']})
         return clean({'state':s, **model})
@@ -158,8 +190,12 @@ def register(ids, steps=0, edit=False, sweep='', descending=False, **controls):
 
 
 def scene(title, summary, formula, metrics, columns=(), rows=(), **plots):
+    # An editable 120-point sample can grow beyond the usual 150-row table.
+    # Keep a matching row for every selectable observation.
+    by_observation=plots.get('dotParam') or ('active' in plots and 'ids' in plots)
+    limit=max(150,len(plots['points'])) if by_observation and 'points' in plots else 150
     return dict(title=title, summary=summary, formula=formula, metrics=metrics,
-                columns=columns, rows=list(rows)[:150], **plots)
+                columns=columns, rows=list(rows)[:limit], **plots)
 
 
 def curve(label,x,y):
@@ -171,12 +207,7 @@ def field(fn, bounds=(-4,4,-4,4), n=52):
     return dict(z=np.asarray(fn(np.c_[x.ravel(),y.ravel()])).reshape(n,n), bounds=bounds)
 
 
-def points(rng,edits,base=None,n=9):
-    if base is None:
-        a = rng.normal(0,0.84,(2*n,2))
-        a[:n] -= [1.25,0.72]
-        a[n:] += [1.25,0.72]
-        base = np.c_[a,np.repeat([0,1],n)]
+def _edited_rows(base, edits):
     out = dict(enumerate(base))
     for k,item in edits.items():
         i=int(k)
@@ -184,6 +215,16 @@ def points(rng,edits,base=None,n=9):
             out.pop(i,None)
         else:
             out[i]=item
+    return out
+
+
+def points(rng,edits,base=None,n=9):
+    if base is None:
+        a = rng.normal(0,0.84,(2*n,2))
+        a[:n] -= [1.25,0.72]
+        a[n:] += [1.25,0.72]
+        base = np.c_[a,np.repeat([0,1],n)]
+    out = _edited_rows(base, edits)
     if len(out)<2:
         raise ValueError("Оставьте как минимум два объекта")
     data=np.array(list(out.values()),dtype=float)

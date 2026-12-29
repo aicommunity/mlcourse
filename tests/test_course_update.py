@@ -1,6 +1,7 @@
 """Regressions observed on refactoring at fabe54e."""
 import pytest
 
+from mlcourse import runs
 from mlcourse.server import Service
 from mlcourse.storage import Store
 
@@ -23,6 +24,13 @@ def test_draft_isolation(tmp_path):
         a.api('draft',data)
 
 
+def finish(service,job):
+    """Wait past the time limit of a program. A busy host may start Python slowly."""
+    worker=service.jobs.items[job['id']]['worker']
+    worker.join(runs.TIME_LIMIT+15)
+    assert not worker.is_alive(),'The program is still running'
+
+
 def test_save_before_poll_and_reject_changed_file(tmp_path):
     s=Service(tmp_path)
     u=s.api('open',dict(unit='P.01'))
@@ -33,7 +41,7 @@ def test_save_before_poll_and_reject_changed_file(tmp_path):
         'n=list(map(len,texts)); return (min(n),max(n),sum(n)/len(n),"".join(texts).count("a")) if n else (0,0,0.,0)')
     src=s.api('save',dict(b,text=solution,hash=original['hash']))
     job=s.api('run',dict(b,checking=True))
-    s.jobs.items[job['id']]['worker'].join(15)
+    finish(s,job)
     assert s.store.progress()['P.01']==2
     for _ in range(2):
         assert s.api('job',dict(b,job=job['id']))['passed']
@@ -155,7 +163,7 @@ def test_examples_and_invalid_solutions(capsys):
         assert capsys.readouterr().out.strip()==item['output'].strip(),k
         for seed in [0,7,42]:
             _,x,*_=pb.problem(k,seed,2)
-            tests=pb.harness(k,seed).replace('from solution import solve','')
+            tests=pb.checks(k,seed)
             for bad in (x,[x],True,math.nan):
                 with pytest.raises(ValueError):
                     exec(tests,{'solve':lambda **kwargs:bad})
@@ -253,6 +261,26 @@ def test_independent_examples_cover_catalog():
         assert re.search(r'<summary>Проверить рассуждение</summary>\s*\S',section)
 
 
+@pytest.mark.parametrize('unit',['01.02','P.01'])
+def test_lessons_and_labs_share_the_time_limit(tmp_path,monkeypatch,unit):
+    limits=[]
+    class Timer(runs.threading.Timer):
+        def __init__(self,seconds,function):
+            limits.append(seconds)
+            super().__init__(1,function)
+    monkeypatch.setattr(runs.threading,'Timer',Timer)
+    service=Service(tmp_path)
+    try:
+        a=service.store.attempt(unit)
+        job=service.jobs.start(unit,a['id'],'while True: pass',attempt=a)
+        finish(service,job)
+        assert limits==[60]
+        assert service.jobs.public(job['id'])['status']=='timeout'
+        assert service.store.attempt(unit)['phase']==0
+    finally:
+        service.jobs.close()
+
+
 def test_update_waits_for_durable_result_and_cancel_does_not_pass(tmp_path):
     service=Service(tmp_path)
     a=service.store.attempt('P.01')
@@ -261,7 +289,7 @@ def test_update_waits_for_durable_result_and_cancel_does_not_pass(tmp_path):
         def request(action):
             return service.updates.prepare(action,'w4',service.jobs)
         assert request('prepare')=='busy'
-        service.jobs.items[job['id']]['worker'].join(15)
+        finish(service,job)
         assert request('prepare')=='ready'
         with service.store.db() as db:
             assert db.execute('SELECT status FROM executions WHERE attempt=?',(a['id'],)).fetchall()[0][0]=='ok'
@@ -270,7 +298,7 @@ def test_update_waits_for_durable_result_and_cancel_does_not_pass(tmp_path):
         b=service.store.attempt(a['unit'],new=True)
         job=service.jobs.start(b['unit'],b['id'],'print(17)',"import time; time.sleep(40)",attempt=b)
         service.jobs.stop(job['id'])
-        service.jobs.items[job['id']]['worker'].join(15)
+        finish(service,job)
         assert service.store.attempt(b['unit'])['phase']==0
         assert not service.store.attempt(b['unit'])['code_pass']
     finally:

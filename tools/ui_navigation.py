@@ -137,6 +137,12 @@ def check():
 
         def layout(width,height):
             p.set_viewport_size(dict(width=width,height=height))
+            # Finish responsive layout and font loads before measuring the
+            # original position. In particular 671 px changes the column count.
+            p.evaluate("""async () => {
+                await document.fonts.ready
+                await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))
+            }""")
             p.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')
             p.wait_for_function('document.querySelector(".journey").getBoundingClientRect().top<=1')
             assert p.evaluate('document.documentElement.scrollWidth<=innerWidth'),(p.url,width)
@@ -154,7 +160,8 @@ def check():
             switch('tasks')
             assert p.locator('.intro').evaluate('e=>e.getBoundingClientRect().top>=document.querySelector(".journey").getBoundingClientRect().bottom-1'),width
             switch('theory')
-            assert abs(p.evaluate('scrollY')-start)<3,width
+            restored=p.evaluate('scrollY')
+            assert abs(restored-start)<3,(width,start,restored)
 
         try:
             go('01.08')

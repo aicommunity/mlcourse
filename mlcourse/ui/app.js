@@ -2,6 +2,7 @@ import {exerciseBlock,prepStatus,prepPractice,prepFeedback,setupPrep} from './pr
 import {illustration,setupFigures} from './reading.js'
 import {illustrate} from './derivations.js'
 import {frame} from './steps.js'
+import {plotView,snapshotView} from './viewport.js'
 import {esc,num,charts,renderCharts,cartesian,isIsometric,table,color,surface} from './plots.js'
 import {note,enter,apiCall,changeView,pythonBusy,leave,flush,trace,configureJournal} from './journal.js'
 import {modeChoice,journalPanel,mountJournal} from './journal-panel.js'
@@ -96,7 +97,7 @@ async function api(op,b={},opts={}){
    note('api-error',{op,code:'Error'});e.logged=true;throw e
  }
  if(data.error||!res.ok){
-   const e=Error(data.error||'Ошибка сервиса');e.logged=true
+   const e=Error(data.error||'Ошибка сервиса');e.logged=true;e.code=data.code
    note('api-error',{op,http:res.status})
    throw e
  }
@@ -107,7 +108,16 @@ async function call(op,body={},c=current,opts={}){
    if(c.conflict)compareDraft(c)
    throw Error('Сначала подтвердите сохранение черновика.')
  }
- return api(op,{unit:c.unit.id,aid:c.attempt.id,profileId:c.owner,...(c.prep?{slot:c.prep.slot}:{}),...body},opts)
+ try{
+   return await api(op,{unit:c.unit.id,aid:c.attempt.id,profileId:c.owner,...(c.prep?{slot:c.prep.slot}:{}),...body},opts)
+ }catch(e){
+   if(e.code==='attempt_changed'&&current===c){
+     c.conflict={attempt:e.message}
+     draftStatus(c,e.message,()=>compareDraft(c))
+     if(op!=='draft')compareDraft(c)
+   }
+   throw e
+ }
 }
 window.addEventListener('unhandledrejection',e=>{if(e.reason?.name==='AbortError')return;toast(e.reason.message);console.error(e.reason)})
 function download(name,data,type='application/json'){
@@ -349,12 +359,37 @@ function renderDagSection(host){
      if(fr!==to&&pos[fr]&&pos[to])chapEdges.add(fr+'>'+to)
    }
  }
- let activeChap='all'
+ // Keep the filter and all three scroll positions with this history entry.
+ const restored=history.state?.mapChapter
+ let activeChap=chapOrder.includes(restored)?restored:'all'
+ const saveMapView=()=>{
+   if(!host.isConnected||location.hash!=='#map')return
+   const mapScroll={y:window.scrollY,overview:overview.scrollLeft,board:boardWrap.scrollLeft}
+   history.replaceState({...history.state,mapChapter:activeChap,mapScroll},'')
+ }
+ const selectChapter=chapter=>{
+   activeChap=chapter
+   // Keep the focused button or SVG node in the tab order across selections.
+   for(const node of host.querySelectorAll('[data-chap]')){
+     const active=node.dataset.chap===chapter
+     node.classList.toggle('is-selected',active)
+     node.setAttribute('aria-pressed',String(active))
+   }
+   for(const button of host.querySelectorAll('[data-filter]')){
+     const active=button.dataset.filter===chapter
+     button.classList.toggle('primary',active)
+     button.setAttribute('aria-pressed',String(active))
+   }
+   if(document.activeElement?.matches('[data-open-chap]'))host.querySelector(`[data-filter="${chapter}"]`).focus({preventScroll:true})
+   drawBoard()
+   boardWrap.scrollLeft=0
+   saveMapView()
+ }
  const states=course.units.map(unitState)
  const doneN=states.filter(s=>s==='done').length,readyN=states.filter(s=>s==='ready').length,lockedN=states.filter(s=>s==='locked').length
  host.innerHTML=`<div class="row spread"><div><h1>Карта курса</h1><p class="muted">Стрелка ведёт от занятия к тем, что на него опираются. Все занятия открыты; карта подсказывает удобный порядок.</p><small>Освоено ${doneN} из ${course.units.length} · Можно начинать: ${readyN} · Сначала пройти предыдущие: ${lockedN}</small></div>
  <div class="dagLegend"><span class="dagChip done">✓ Освоено</span><span class="dagChip ready">● Можно начинать</span><span class="dagChip locked">○ Сначала предыдущие</span></div></div>
- <div class="dagOverviewWrap"><svg id="dagOverviewSvg" class="dagOverviewSvg" viewBox="0 0 960 278" role="img" aria-label="Схема зависимостей глав курса"></svg></div>
+ <div class="dagOverviewWrap"><svg id="dagOverviewSvg" class="dagOverviewSvg" viewBox="0 0 960 278" role="group" aria-label="Схема зависимостей глав курса"></svg></div>
  <div class="row dagFilters" id="dagFilters"></div>
  <div id="dagBoardWrap" class="dagBoardWrap"><div id="dagBoard" class="dagBoard"></div></div>
  <p id="dagHint" class="muted compact">Нажмите на главу вверху или на узел занятия ниже, чтобы перейти к нему; наведение подсвечивает связи.</p>`
@@ -378,7 +413,7 @@ function renderDagSection(host){
      const st=n===items.length&&items.length?'done':(hasReady||n>0)?'ready':'locked'
      const fillW=items.length?Math.round((W-16)*n/items.length):0
      const sel=activeChap===m
-     return `<g class="dagChapNode state-${st} ${sel?'is-selected':''}" data-chap="${m}" tabindex="0" role="button" aria-label="Глава ${m} ${esc(chapNames[m])}, освоено ${n} из ${items.length}">
+     return `<g class="dagChapNode state-${st} ${sel?'is-selected':''}" data-chap="${m}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="Глава ${m} ${esc(chapNames[m])}, освоено ${n} из ${items.length}">
        <rect x="${x}" y="${y}" width="${W}" height="${H}" rx="10"/>
        <text x="${x+9}" y="${y+18}" class="dagChapId">${m} · ${n}/${items.length}</text>
        <text x="${x+9}" y="${y+34}" class="dagChapTitle">${esc(chapNames[m])}</text>
@@ -388,7 +423,7 @@ function renderDagSection(host){
    }).join('')
    svg.innerHTML=`<defs><marker id="dagArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="#6d8c86"/></marker></defs>${edgePaths}${nodes}`
    svg.querySelectorAll('.dagChapNode').forEach(g=>{
-     const pick=()=>{activeChap=activeChap===g.dataset.chap?'all':g.dataset.chap;drawOverview();drawFilters();drawBoard()}
+     const pick=()=>selectChapter(activeChap===g.dataset.chap?'all':g.dataset.chap)
      g.onclick=pick
      g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}}
    })
@@ -397,7 +432,10 @@ function renderDagSection(host){
    const bar=$('#dagFilters')
    if(!bar)return
    bar.innerHTML=[['all','Все главы'],...chapOrder.map(m=>[m,m])].map(([k,label])=>`<button type="button" class="dagFilterBtn ${activeChap===k?'primary':''}" data-filter="${k}">${esc(label)}</button>`).join('')
-   bar.querySelectorAll('button').forEach(b=>b.onclick=()=>{activeChap=b.dataset.filter;drawOverview();drawFilters();drawBoard()})
+   bar.querySelectorAll('button').forEach(b=>{
+     b.setAttribute('aria-pressed',String(b.dataset.filter===activeChap))
+     b.onclick=()=>selectChapter(b.dataset.filter)
+   })
  }
  const wireEdgeOverlay=(board,edges)=>{
    board._dagRo?.disconnect()
@@ -478,7 +516,7 @@ function renderDagSection(host){
      }).join('')
      board.className='dagBoard is-all'
      board.innerHTML=`<svg class="dagBoardSvg" aria-hidden="true"></svg><div class="dagLanes">${lanes}</div>`
-     board.querySelectorAll('[data-open-chap]').forEach(btn=>btn.onclick=()=>{activeChap=btn.dataset.openChap;drawOverview();drawFilters();drawBoard()})
+     board.querySelectorAll('[data-open-chap]').forEach(btn=>btn.onclick=()=>selectChapter(btn.dataset.openChap))
      wireEdgeOverlay(board,edges)
    }else{
      const items=group(activeChap),inSet=new Set(items.map(u=>u.id))
@@ -503,7 +541,20 @@ function renderDagSection(host){
      wireEdgeOverlay(board,edges)
    }
  }
+ const overview=host.querySelector('.dagOverviewWrap'),boardWrap=host.querySelector('#dagBoardWrap')
  drawOverview();drawFilters();drawBoard()
+ const position=history.state?.mapScroll
+ if(position){
+   overview.scrollLeft=position.overview
+   boardWrap.scrollLeft=position.board
+   window.scrollTo(0,position.y)
+ }
+ // A lesson link may be activated before the last scroll event is delivered.
+ host.addEventListener('click',e=>{if(e.target.closest('a'))saveMapView()},true)
+ const scope=new AbortController()
+ window.addEventListener('hashchange',()=>scope.abort(),{once:true})
+ window.addEventListener('scrollend',saveMapView,{capture:true,signal:scope.signal})
+ window.addEventListener('pagehide',saveMapView,{signal:scope.signal})
 }
 function home(){
  let list=core(),done=list.filter(u=>course.progress[u.id]===3).length
@@ -565,28 +616,77 @@ import {labPages,readLabSummary,summaryBlock,labForm,restoreLabDraft,validateLab
 async function remember(c=current){
  if(!c||c.demo||!c.state)return
  clearTimeout(saveTimer)
- if(!await flushDraft(c)){if(c.conflict)compareDraft(c);else toast('Сначала сохраните черновик.');return false}
- const payload={state:c.state,owner:c.owner}
- if(c.unit.lab){
-   const summary=readLabSummary()||c.attempt.labSummary
-   if(summary)payload.summary=summary
- }
- if(!c.unit.tasks.length&&!c.unit.lab&&c.unit.choices?.length&&c===current){
-   const picked=Object.fromEntries(c.unit.choices.map((_,i)=>[i,$(`input[name=choice${i}]:checked`)?.value]).filter(([,v])=>v!=null))
-   if(Object.keys(picked).length)payload.choices=picked
- }
- await call('remember',payload,c)
+ // Wait for this tab's preceding write before choosing the base for a new one.
+ while(c.remembering)if(await c.remembering===false)return false
+ if(current!==c)return
+ c.remembering=rememberNow(c)
+ try{return await c.remembering}finally{c.remembering=null}
 }
-async function navigate(){
+async function rememberNow(c){
+ if(!await flushDraft(c)){if(c.conflict)compareDraft(c);else toast('Сначала сохраните черновик.');return false}
+ if(c.experimentConflict){compareExperiment(c);return false}
+ // Parameter previews and brush strokes may last longer than the autosave delay.
+ const state=c.gesture?.before??c.state,key=JSON.stringify(state)
+ try{
+   const r=await call('remember',{state,owner:c.owner,stateVersion:c.stateVersion,stateEdited:key!==c.savedState},c)
+   if(r.conflict){
+     c.experimentConflict=r
+     compareExperiment(c)
+     return false
+   }
+   if(r.stateVersion){c.stateVersion=r.stateVersion;c.savedState=key}
+ }catch(e){
+   if(e.code!=='attempt_changed')toast('Не удалось сохранить состояние занятия. Повторите попытку.')
+   return false
+ }
+}
+let displayedEntry,displayedPosition=0,returningToEditor
+const confirmDeparture=()=>uiConfirm('Несохранённый код','В редакторе есть несохранённый код. Перейти, оставив изменения в черновике?','Перейти')
+async function visitLink(hash,state){
+ const prev=current
+ if(busy)return toast('Остановите программу перед переходом.')
+ if(prev?.dirty&&!await confirmDeparture())return
+ if(current!==prev)return
+ history.pushState(state,'',hash)
+ await navigate(prev)
+}
+// Confirm a fresh click before the browser appends an entry. Otherwise Cancel
+// would leave two identical lesson entries and discard the Forward history.
+document.addEventListener('click',e=>{
+ if((!current?.dirty&&!busy)||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
+ const link=e.target.closest('a[href^="#"]')
+ if(!link||!link.hash||link.hash===location.hash||link.target||link.hasAttribute('download'))return
+ e.preventDefault()
+ void visitLink(link.hash,null)
+})
+function cancelNavigation(prev){
+ // Back/Forward has already moved. Restore the live editor and leave the
+ // destination's filter and scroll state intact, including without Navigation API.
+ const destination=window.navigation?.currentEntry
+ const delta=destination&&displayedEntry?.index>=0?
+   displayedEntry.index-destination.index:displayedPosition-(history.state?.position??displayedPosition+1)
+ if(delta){
+   returningToEditor=prev
+   history.go(delta)
+ }else history.replaceState({...history.state,position:displayedPosition},'',prev.hash)
+ viewsForBack=false
+}
+async function navigate(approved){
  if(!course)return
- if(busy){toast('Остановите программу перед переходом.');history.replaceState(null,'',current.hash);return}
+ if(returningToEditor){
+   const restored=current===returningToEditor&&location.hash===current.hash
+   returningToEditor=null
+   if(restored){viewsForBack=false;return}
+ }
+ if(busy){toast('Остановите программу перед переходом.');return cancelNavigation(current)}
  let prev=current
- if(prev?.dirty&&!(await uiConfirm('Несохранённый код','В редакторе есть несохранённый код. Перейти, оставив изменения в черновике?','Перейти'))){history.replaceState(null,'',prev.hash);return}
+ if(prev?.dirty&&prev!==approved&&!await confirmDeparture())return cancelNavigation(prev)
  const n=++navEpoch
+ prev?.gesture?.cancel()
  stop();clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null;capture(prev)
  restoreReading=!!(lastRead===location.hash||prev?.labOrigin===location.hash||prev?.returnTo?.hash===location.hash||viewsForBack)
  viewsForBack=false
- if(prev&&await remember(prev)===false){history.replaceState(null,'',prev.hash);return}
+ if(prev&&await remember(prev)===false)return cancelNavigation(prev)
  if(navEpoch!==n)return
  let [where,key]=location.hash.slice(1).split('/')
  if((where==='lesson'||where==='demo')&&key==='X.09'){
@@ -600,7 +700,10 @@ async function navigate(){
  const lab=origin?.startsWith('#lesson/')&&unit(origin.split('/')[1])
  const labOrigin=where==='lesson'&&lab?.lab_topics?.includes(key)?origin:null
  const {returnTo,restore}=history.state||{}
- history.replaceState({visited:true,labOrigin,returnTo,restore,movedFrom:history.state?.movedFrom},'',location.href)
+ const {mapChapter,mapScroll}=where==='map'&&history.state||{}
+ displayedPosition=history.state?.position??displayedPosition+1
+ history.replaceState({visited:true,position:displayedPosition,labOrigin,returnTo,restore,mapChapter,mapScroll,movedFrom:history.state?.movedFrom},'',location.href)
+ displayedEntry=window.navigation?.currentEntry
  enter(location.hash||'#home')
  document.title='ML Course · Машинное обучение'
  const inLabs=where==='lesson'&&unit(key)?.route==='lab'||where==='chapter'&&key==='P'
@@ -623,7 +726,7 @@ async function navigate(){
  if((where==='lesson'||where==='demo')&&unit(key))return openLesson(key,where==='demo')
  home()
 }
-window.onbeforeunload=e=>{if(current?.pending||current?.dirty||caseDrafts.size){e.preventDefault();e.returnValue=''}}
+window.onbeforeunload=e=>{if(current?.pending||current?.dirty||current?.experimentConflict||caseDrafts.size){e.preventDefault();e.returnValue=''}}
 window.onpagehide=()=>{remember().catch(()=>{})}
 let viewsForBack=false
 window.addEventListener('popstate',e=>{viewsForBack=!!e.state?.visited})
@@ -647,7 +750,7 @@ function playLabel(){
 }
 function stop(){clearInterval(play);play=null;playLabel()}
 function disabled(b){busy=b;pythonBusy(b);for(let el of all('#codeActions button,#submit,[data-review],#another,[data-tab],#source'))el.disabled=b;if($('#halt'))$('#halt').disabled=!b}
-function rerender(delay=90){
+function rerender(delay=90,keepView=false){
  const c=current
  if($('#liveBonus')){
    if($('#bonusDone'))$('#bonusDone').hidden=true
@@ -663,7 +766,7 @@ function rerender(delay=90){
        const result=await call('scene',{state:c.state},c,{signal:controller.signal})
        if(sceneAbort===controller)sceneAbort=null
        if(serial!==n||current!==c)return
-       showResult(c,result)
+       showResult(c,result,keepView)
        if($('#liveBonus #tryBonus'))$('#tryBonus').disabled=false
     }catch(e){
        if(sceneAbort===controller)sceneAbort=null
@@ -745,7 +848,21 @@ const givenColumns={
  tree:['k','A слева','B слева','A справа','B справа'],svd:['№','s'],spike:['t','Вход'],
  duplicate_columns:['w₁','w₂'],image_lab:['Вход','Вес']
 }
-function showResult(c,s){
+function drawExperiment(c,s){
+ const view=c.plotView,angle=$('#angle')
+ renderCharts($('#graphic'),s,c.unit.editable,c.unit.id,angle?+angle.value:undefined,++renderSeq,view)
+ const names={main:'График',comparison:'Сравнение',inset:'Вставка'}
+ const directions=['слева','справа','снизу','сверху']
+ const message=view.exits.map(({slot,exits,outside})=>
+   names[slot]+' · за границами '+exits.map(i=>directions[i]).join(', ')+' — '+outside.join(', ')+'.').join(' ')
+ const notice=$('#plotNotice')
+ const description=view.overview?'Обзор всего графика. Параметры опыта не изменились.':message
+ if(notice.textContent!==description)notice.textContent=description
+ $('#plotTools').hidden=!message&&!view.overview
+ $('#plotFit').textContent=view.overview?'Вернуть масштаб':'Показать всё'
+ $('#plotFit').setAttribute('aria-pressed',String(view.overview))
+}
+function showResult(c,s,keepView=false){
  const renderStart=performance.now()
  c.scene=s;c.state=structuredClone(s.state)
  if(c.pinScenes){
@@ -761,13 +878,14 @@ function showResult(c,s){
  const last=s.stepLimit??c.unit.steps
  $('#frameEnd').textContent=last===0?'Измените настройки под графиком.':s.state.t===last?'Последний шаг.':''
  const angle=$('#angle')
- renderCharts($('#graphic'),s,c.unit.editable,c.unit.id,angle?+angle.value:undefined,++renderSeq)
+ if(!c.gesture&&!keepView)c.plotView.overview=false
+ drawExperiment(c,s)
  if(angle)angle.oninput=()=>{$('#graphic .mesh').innerHTML=surface(c.scene,+angle.value)}
  $('#exportPic').hidden=!$('#graphic svg')
- if($('#editRow'))$('#editRow').hidden=!c.unit.editable||!!s.pixelEditor||!!s.pointDragParams
  all('#graphic .ribbon button[data-step]').forEach(el=>el.onclick=()=>move(+el.dataset.step))
  for(const el of all('[data-key]')){
    const k=el.dataset.key,p=s.state.params,engine=c.unit.engine
+   if(k==='adapt'&&s.windowRank)el.options[1].textContent='До '+s.windowRank+'-го соседа'
    const hidden=(engine==='bandwidth'&&k==='k'&&!p.adapt)||
        (engine==='expert'&&s.state.t>0&&['a','b'].includes(k))||locked[c.unit.id]?.includes(k)||
        (engine==='generalize'&&p.task===1&&['n','noise','truth','sample','final'].includes(k))||
@@ -859,7 +977,6 @@ function showResult(c,s){
    }))
  }
  if(s.pixelEditor){
-    if($('#editMode'))$('#editMode').hidden=true
     const tables=all('#graphic .matrix table')
     if(tables[0]){
       const t0=tables[0]
@@ -877,25 +994,28 @@ function showResult(c,s){
       })
       t0.onpointerdown=e=>{
         const cell=e.target.closest('td.pixel-brush')
-        if(!cell)return
-        e.preventDefault();stop()
+        if(!cell||c.gesture||e.button!==0||!e.isPrimary)return
         const curVal=Number(cell.textContent.replace(',','.'))||0,paintVal=curVal>0.5?0:1
-        const before=structuredClone(c.state)
+        const painted=new Map()
         const paint=td=>{
-          const id=+td.dataset.pixelId
-          if(Number.isNaN(id))return
-          c.state.edits[id]=[paintVal,0,0]
+          if(painted.has(td))return
+          painted.set(td,[td.textContent,td.style.background])
           td.textContent=num(paintVal)
           td.style.background=paintVal?'#69caa5c8':'#69caa514'
         }
-        paint(cell)
-        t0.setPointerCapture(e.pointerId)
-        t0.onpointermove=ev=>{
+        trackGesture(c,t0,e,ev=>{
           const hit=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('td.pixel-brush')
           if(hit&&t0.contains(hit))paint(hit)
-        }
-        const finish=()=>{t0.onpointermove=null;t0.onpointerup=null;t0.onpointercancel=null;c.undo.push(before);$('#undo').disabled=false;rerender(0)}
-        t0.onpointerup=finish;t0.onpointercancel=finish
+        },()=>{
+          c.undo.push(structuredClone(c.state));$('#undo').disabled=false
+          for(const td of painted.keys())c.state.edits[td.dataset.pixelId]=[paintVal,0,0]
+          rerender(0)
+        },()=>{
+          for(const [td,[label,background]] of painted){
+            td.textContent=label;td.style.background=background
+          }
+        })
+        paint(cell)
       }
     }
     if(tables[1]){
@@ -926,6 +1046,54 @@ function showResult(c,s){
  clearTimeout(saveTimer)
  saveTimer=setTimeout(()=>remember(c),600)
  note('render',{unit:c.unit.id,step:s.state.t,ms:Math.round(performance.now()-renderStart),shown:c===current})
+}
+// One pointer owns a gesture. A cancelled event may have no useful coordinates.
+// In particular, never turn (0,0) from pointercancel into a corner of the graph.
+function trackGesture(c,node,event,onMove,onRelease,cleanup){
+ event.preventDefault()
+ stop()
+ const id=event.pointerId,before=structuredClone(c.state)
+ const wrap=node.closest('.plot-wrap')
+ if(wrap){wrap._dragging=true;wrap._hideCrosshair?.()}
+ // In overview a live preview can change the data extent. Hold every panel's
+ // coordinate frame until release, so the pointer stays over the same value.
+ if(c.plotView.overview){
+   c.plotView.frozen=new Map(all('#graphic .plot-wrap').filter(w=>w._plotMeta)
+     .map(w=>[w.dataset.slot,w._plotMeta.bounds.slice(0,4)]))
+ }
+ // Invalidate pending responses from the previous edit before capturing this one.
+ clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null
+ const seq=++serial
+ const controller=new AbortController()
+ const listen=(type,fn)=>window.addEventListener(type,fn,{capture:true,signal:controller.signal})
+ const finish=release=>{
+   controller.abort()
+   c.gesture=null
+   delete c.plotView.frozen
+   if(wrap)wrap._dragging=false
+   if(node.hasPointerCapture(id))node.releasePointerCapture(id)
+   cleanup?.()
+   if(c!==current)return
+   // A tap or cancellation must not swallow a pending slider update.
+   const pending=JSON.stringify(before)!==JSON.stringify(c.scene.state)
+   if(release){
+     onRelease(release)
+     if(seq===serial&&pending)rerender(0)
+   }else if(seq!==serial||pending){
+     c.state=before
+     updateKnobs()
+     rerender(0,true)
+   }
+ }
+ const cancel=()=>finish(null)
+ c.gesture={before,cancel}
+ node.setPointerCapture(id)
+ listen('pointermove',e=>{if(e.pointerId===id)node.isConnected?onMove?.(e):cancel()})
+ listen('pointerup',e=>{if(e.pointerId===id)finish(node.isConnected?e:null)})
+ listen('pointercancel',e=>{if(e.pointerId===id)cancel()})
+ listen('lostpointercapture',e=>{if(e.pointerId===id)cancel()})
+ listen('blur',e=>{if(e.target===window)cancel()})
+ listen('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel()}})
 }
 function attachPlotGestures(c,s){
  const quantize=(k,val)=>{
@@ -960,47 +1128,55 @@ function attachPlotGestures(c,s){
      }
    }
  }
- const mainPlot=$('#graphic svg.edit')
- if(mainPlot){
-   if(s.regression&&$('#editMode').options.length>3)$('#editMode').innerHTML='<option value="move">Двигать точки</option><option value="A">Добавить точку</option><option value="drop">Убрать точку</option>'
-   if(s.clusterMode){
-      const mode=$('#editMode'),choice=mode.value
-      mode.querySelector('[value=swap]').textContent='Сменить эталонную метку'
-      mode.querySelectorAll('[value^="center"]').forEach(el=>el.remove())
-      s.centers.forEach((v,j)=>mode.add(new Option('Задать центр '+(j+1),'center'+j)))
-      mode.value=choice;if(!mode.value)mode.value='move'
-   }
+ const modeSelect=$('#editMode')
+ const canEdit=$('#graphic [data-slot="main"] svg.edit')&&s.points?.length&&s.editableCount!==0&&!s.pointDragParams
+ $('#editRow').hidden=!canEdit&&!s.pixelEditor
+ modeSelect.hidden=!canEdit
+ if(canEdit){
+   const flip=s.dotAction==='flip'
+   const options=[['move',flip?'Сменить метку':'Двигать точки'],['A',s.regression?'Добавить точку':'Добавить A']]
+   if(!s.regression)options.push(['B','Добавить B'])
+   if(!s.regression&&!flip)options.push(['swap',s.clusterMode?'Сменить эталонную метку':'Сменить класс'])
+   options.push(['drop','Убрать точку'])
+   if(s.clusterMode)s.centers.forEach((v,j)=>options.push(['center'+j,'Задать центр '+(j+1)]))
+   const choice=modeSelect.value
+   modeSelect.replaceChildren(...options.map(([key,label])=>new Option(label,key)))
+   if(options.some(([key])=>key===choice))modeSelect.value=choice
  }
  for(const wrap of all('#graphic .plot-wrap')){
    const svgEl=wrap.querySelector('svg.plot'),meta=wrap._plotMeta
    if(!svgEl||!meta)continue
    const sub=meta.sub
    const pos=event=>{
-     const bounds=JSON.parse(svgEl.dataset.bounds)
+     const bounds=meta.bounds
      const u=new DOMPoint(event.clientX,event.clientY).matrixTransform(svgEl.getScreenCTM().inverse())
      return [bounds[0]+(bounds[1]-bounds[0])*Math.max(0,Math.min(1,(u.x-bounds[4])/bounds[5])),bounds[2]+(bounds[3]-bounds[2])*Math.max(0,Math.min(1,(bounds[6]-u.y)/bounds[7]))]
    }
-   const isMainEdit=wrap.dataset.slot==='main'&&svgEl.classList.contains('edit')&&!sub.pointDragParams
+   const isMainEdit=wrap.dataset.slot==='main'&&canEdit
    svgEl.onpointerdown=event=>{
+     if(c.gesture||event.button!==0||!event.isPrimary)return
      const lh=event.target.closest('.line-handle')
      const rh=event.target.closest('.radius-handle')
      const ch=event.target.closest('.cursor-hit,.cursor-grip')
      const fh=event.target.closest('.focus-handle')
      const dot=event.target.closest('.dot')
      const mode=isMainEdit?$('#editMode').value:null
-     const startDrag=(onMove,onUp)=>{
-       stop();wrap._dragging=true;wrap._hideCrosshair?.();svgEl.setPointerCapture(event.pointerId)
-       svgEl.onpointermove=onMove
-       const end=e=>{svgEl.onpointermove=null;svgEl.onpointerup=null;svgEl.onpointercancel=null;wrap._dragging=false;onUp(e)}
-       svgEl.onpointerup=end;svgEl.onpointercancel=end
+     const startDrag=(onMove,onUp,cleanup)=>trackGesture(c,svgEl,event,onMove,onUp,cleanup)
+     const selectPoint=i=>{
+       const spec=sub.dotParam
+       if(!spec)return
+       const map=spec.map??sub.dotMap
+       const idx=map?map[i]:i
+       if(idx!=null)applyGrid(spec.map?spec.param:spec,idx,0)
      }
      if(lh&&sub.lineHandles){
        const hIdx=+lh.dataset.handle,cfg=sub.lineHandles
        const other=hIdx===0?cfg.p2:cfg.p1
        const applyLine=(e,delay)=>{
          const cur=pos(e),q1=hIdx===0?cur:other,q2=hIdx===0?other:cur
-         const u=new DOMPoint(e.clientX,e.clientY).matrixTransform(svgEl.getScreenCTM().inverse())
-         lh.setAttribute('cx',u.x);lh.setAttribute('cy',u.y)
+         // Draw the two handles from the actual quantized line on every preview.
+         // Raw cursor pixels may be outside the chart or outside parameter limits.
+         if(Math.hypot(q2[0]-q1[0],q2[1]-q1[1])<1e-8)return
          if(cfg.kind==='normal_bias'){
            const dx=q2[0]-q1[0],dy=q2[1]-q1[1],len=Math.hypot(dx,dy)||1
            let wx=-dy/len,wy=dx/len
@@ -1027,9 +1203,6 @@ function attachPlotGestures(c,s){
      }
      if(ch&&sub.cursorParam){
        const applyCur=(e,delay)=>{
-         const u=new DOMPoint(e.clientX,e.clientY).matrixTransform(svgEl.getScreenCTM().inverse())
-         const line=svgEl.querySelector('.cursor-line')
-         if(line)line.setAttribute('d',`M${u.x} ${meta.top}V${meta.bottom}`)
          applyGrid(sub.cursorParam,pos(e)[0],delay)
        }
        startDrag(e=>applyCur(e,45),e=>applyCur(e,0));return
@@ -1041,6 +1214,24 @@ function attachPlotGestures(c,s){
          else applyGrid(sub.focusParam,px,delay)
        }
        startDrag(e=>applyFocus(e,45),e=>applyFocus(e,0));return
+     }
+     const editPoint=(id,value,center=false)=>{
+       c.undo.push(structuredClone(c.state));$('#undo').disabled=false
+       if(center)c.state.t=0
+       c.state.edits[id]=value
+       rerender(0)
+     }
+     if(isMainEdit&&(mode==='A'||mode==='B'||mode.startsWith('center'))){
+       const ids=sub.ids||sub.points.map((_,k)=>k)
+       const center=mode.startsWith('center')
+       // 01.05 appends read-only validation points (1000+) after the training set.
+       // Reserve all possible training rows so changing n cannot replace a new point.
+       const limit=ids[sub.editableCount]??Infinity
+       const reserved=sub.reservedIds??(limit<Infinity?c.unit.controls.n?.[3]??0:0)
+       const used=[...ids,...Object.keys(c.state.edits).map(Number)].filter(i=>i<limit)
+       const id=center?-1-Number(mode.slice(6)):1+Math.max(reserved-1,...used)
+       if(id>=limit)return toast('Добавить точку нельзя. Удалите лишние правки.')
+       return startDrag(null,e=>editPoint(id,[...pos(e),Number(mode==='B')],center))
      }
      if(dot){
        const i=+dot.dataset.point
@@ -1055,67 +1246,42 @@ function attachPlotGestures(c,s){
          startDrag(e=>applyPt(e,45),e=>applyPt(e,0));return
        }
        if(sub.dotAction==='flip'&&(!isMainEdit||mode==='move')){
-         stop()
-         const pt=sub.points[i],ids=sub.ids||sub.points.map((_,k)=>k),id=ids[i]
-         c.undo.push(structuredClone(c.state));$('#undo').disabled=false
-         c.state.edits[id]=[pt[0],pt[1],1-pt[2]];rerender(0);return
+         const pt=sub.points[i]
+         return startDrag(null,()=>editPoint(sub.ids?.[i]??i,[pt[0],pt[1],1-pt[2]]))
        }
        if(isMainEdit){
-         stop()
          let point=sub.points[i]
          if(sub.clusterMode&&point)point=[point[0],point[1],sub.originalLabels[i]]
-         const ids=sub.ids||sub.points.map((_,k)=>k)
-         let id=point&&mode!=='A'&&mode!=='B'?ids[i]:1+Math.max(-1,...ids,...Object.keys(c.state.edits).map(Number))
-         const before=structuredClone(c.state)
-         const apply=value=>{c.state.edits[id]=value;$('#undo').disabled=false;c.undo.push(before);rerender(0)}
-         if(mode.startsWith('center')){id=-1-Number(mode.slice(6));c.state.t=0;return apply([...pos(event),0])}
-         if(mode==='drop'&&point){
-           if(sub.editableCount!=null&&i>=sub.editableCount)return
-           const editableTotal=sub.editableCount??sub.points.length
-           if(editableTotal>2)return apply(null)
+         const id=sub.ids?.[i]??i
+         if(sub.editableCount!=null&&i>=sub.editableCount){
+           if(mode==='move'&&sub.dotParam)startDrag(null,()=>selectPoint(i))
            return
          }
-         if(mode==='swap'&&point)return apply([point[0],point[1],1-point[2]])
-         if(mode==='A'||mode==='B')return apply([...pos(event),Number(mode==='B')])
+         if(mode==='drop'&&point){
+           const editableTotal=sub.editableCount??sub.points.length
+           if(editableTotal>2)startDrag(null,()=>editPoint(id,null))
+           return
+         }
+         if(mode==='swap'&&point)return startDrag(null,()=>editPoint(id,[point[0],point[1],1-point[2]]))
          if(mode==='move'&&point){
-           if(sub.editableCount!=null&&i>=sub.editableCount){
-             if(sub.dotParam){
-               const idx=sub.dotMap?sub.dotMap[i]:i
-               if(idx!=null)applyGrid(sub.dotParam,idx,0)
-             }
-             return
-           }
            const sx=event.clientX,sy=event.clientY;let moved=false
            const circle=document.createElementNS('http://www.w3.org/2000/svg','circle')
            circle.setAttribute('r',7);circle.setAttribute('fill',color(point[2]));circle.style.display='none';svgEl.append(circle)
            startDrag(e=>{
              if(!moved&&Math.hypot(e.clientX-sx,e.clientY-sy)>=4){moved=true;circle.style.display=''}
-             if(moved){let u=new DOMPoint(e.clientX,e.clientY).matrixTransform(svgEl.getScreenCTM().inverse());circle.setAttribute('cx',u.x);circle.setAttribute('cy',u.y)}
-           },e=>{
-             circle.remove()
-             if(!moved&&sub.dotParam){
-               const idx=sub.dotMap?sub.dotMap[i]:i
-               if(idx!=null)applyGrid(sub.dotParam,idx,0)
-               return
+             if(moved){
+               const [x,y]=pos(e)
+               circle.setAttribute('cx',meta.X(x));circle.setAttribute('cy',meta.Y(y))
              }
-             if(moved)apply([...pos(e),point[2]])
-           })
+           },e=>{
+             if(moved)editPoint(id,[...pos(e),point[2]])
+             else selectPoint(i)
+           },()=>circle.remove())
            return
          }
        }else if(sub.dotParam){
-         stop()
-         const idx=sub.dotMap?sub.dotMap[i]:i
-         if(idx!=null)applyGrid(sub.dotParam,idx,0)
-         return
+         return startDrag(null,()=>selectPoint(i))
        }
-     }
-     if(isMainEdit&&(mode==='A'||mode==='B'||mode.startsWith('center'))){
-       stop()
-       const ids=sub.ids||sub.points.map((_,k)=>k)
-       let id=mode.startsWith('center')?-1-Number(mode.slice(6)):1+Math.max(-1,...ids,...Object.keys(c.state.edits).map(Number))
-       if(mode.startsWith('center'))c.state.t=0
-       c.undo.push(structuredClone(c.state));$('#undo').disabled=false
-       c.state.edits[id]=[...pos(event),mode.startsWith('center')?0:Number(mode==='B')];rerender(0);return
      }
      if(sub.clickStart){
        const applyStart=(e,delay)=>{const [px,py]=pos(e);setParam(sub.clickStart[0],px);setParam(sub.clickStart[1],py);updateKnobs();rerender(delay)}
@@ -1137,6 +1303,13 @@ function attachPlotGestures(c,s){
  }
 }
 function controls(c){
+ $('#plotFit').onclick=()=>{
+   if(c.gesture)return
+   stop()
+   c.plotView.overview=!c.plotView.overview
+   drawExperiment(c,c.scene)
+   attachPlotGestures(c,c.scene)
+ }
  const u=c.unit,lockedKeys=locked[u.id]||[],entries=Object.entries(u.controls)
  const unlocked=entries.filter(([k])=>!lockedKeys.includes(k)),lockedEntries=entries.filter(([k])=>lockedKeys.includes(k))
  const primary=unlocked.slice(0,3),secondary=[...unlocked.slice(3),...lockedEntries]
@@ -1182,12 +1355,28 @@ function controls(c){
  $('#importData').onclick=()=>$('#importFile').click()
  $('#importFile').onchange=async e=>{
    const f=e.target.files[0];if(!f)return
+   e.target.value=''
    if(f.size>4000000)return toast('Выберите JSON одного эксперимента.')
+   const before=serial
+   c.importFile=f
    let record
-   try{record=JSON.parse(await f.text())}catch{return toast('Некорректный JSON.')}
-   if(record.unit!==u.id||!record.state)return toast('Нужны данные этого занятия.')
-   stop();const s=await call('scene',{state:record.state},c)
-   if(c===current){c.undo.push(c.state);$('#undo').disabled=false;showResult(c,s);toast(record.version===course.version?'Настройки восстановлены':'Другая версия. Сверьте результат.')}
+   try{record=JSON.parse(await f.text())}catch{if(current===c&&c.importFile===f)toast('Некорректный JSON.');return}
+   if(c!==current||c.importFile!==f||serial!==before)return
+   if(record?.unit!==u.id||!record.state)return toast('Нужны данные этого занятия.')
+   // Imports and slider previews compete for the same scene. Invalidate
+   // older responses even if the request has already left the network.
+   stop();clearTimeout(sceneTimer);sceneAbort?.abort()
+   const n=++serial,controller=sceneAbort=new AbortController()
+   try{
+     const s=await call('scene',{state:record.state},c,{signal:controller.signal})
+     if(c!==current||serial!==n)return
+     c.undo.push(c.state);$('#undo').disabled=false;showResult(c,s)
+     toast(record.version===course.version?'Настройки восстановлены':'Другая версия. Сверьте результат.')
+   }catch(error){
+     if(c===current&&serial===n&&error.name!=='AbortError'){
+       c.state=structuredClone(c.scene.state);updateKnobs();toast(error.message)
+     }
+   }finally{if(sceneAbort===controller)sceneAbort=null}
  }
  $('#exportPic').onclick=()=>{
    let item=$('#graphic svg')
@@ -1217,7 +1406,8 @@ function pins(c){
  const options=c.pins.map((p,i)=>`<option value="${i}">${esc(p.label)}</option>`).join('')
  $('#pinA').innerHTML=options;$('#pinB').innerHTML='<option value="-1">Текущий</option>'+options
  let compareEpoch=0
- const miniPlot=(sc,unitId)=>cartesian(sc,false,isIsometric(unitId))||charts(sc,false,unitId)
+ const iso=isIsometric(c.unit.id)
+ const miniPlot=(sc,view)=>cartesian(sc,false,iso,view)||charts(sc,false,c.unit.id)
  const resolveScene=async(pin,isCurrent)=>{
    if(isCurrent)return c.scene
    if(pin.archived)return null
@@ -1243,7 +1433,8 @@ function pins(c){
    if(shareAxes){
      sbOverlay={...sb,lines:[...sb.lines,...sa.lines.map(l=>({...l,label:`${a.label}: ${l.label}`,dashed:true}))]}
    }
-   $('#pinCharts').innerHTML=`<div class="pinCard"><h4>${esc(a.label)}</h4>${miniPlot(sa,c.unit.id)}</div><div class="pinCard"><h4>${esc(b.label||'Текущий')}${shareAxes?' · с пунктиром первого':''}</h4>${miniPlot(sbOverlay,c.unit.id)}</div>`
+   const shared=shareAxes?snapshotView(sa,sb,iso):undefined
+   $('#pinCharts').innerHTML=`<div class="pinCard"><h4>${esc(a.label)}</h4>${miniPlot(sa,shared)}</div><div class="pinCard"><h4>${esc(b.label||'Текущий')}${shareAxes?' · с пунктиром первого':''}</h4>${miniPlot(sbOverlay,shared)}</div>`
  }
  $('#pinA').onchange=$('#pinB').onchange=compare
  $('#recover').onclick=async()=>{
@@ -1412,21 +1603,18 @@ function followTopic(e,c){
  if(!custom&&!route&&c.unit.lab)return
  e.preventDefault()
  const returnTo=route?c.returnTo:returnPoint(c,custom?'route':'topic')
- history.pushState({returnTo},'',dest)
- void navigate()
+ void visitLink(dest,{returnTo})
 }
 function restoreTopic(e,c){
  if(!c.returnTo||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
  e.preventDefault()
- history.pushState({restore:c.returnTo},'',e.currentTarget.hash)
- void navigate()
+ void visitLink(e.currentTarget.hash,{restore:c.returnTo})
 }
 function followLabTopic(e){
  // Preserve native open-in-new-tab behaviour. Only this visit has a lab to return to.
  if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
  e.preventDefault()
- history.pushState({labOrigin:current.hash,returnTo:returnPoint(current,'lab')},'',e.currentTarget.hash)
- void navigate()
+ void visitLink(e.currentTarget.hash,{labOrigin:current.hash,returnTo:returnPoint(current,'lab')})
 }
 function labTopics(u){
  const [main,...related]=u.lab_topics
@@ -1454,7 +1642,9 @@ function sourcesLine(u){
 }
 async function openLesson(key,demo=false,newTry=false){
  const expected=location.hash
- const r=await api(demo?'demo':newTry?'new':'open',{unit:key})
+ let r
+ try{r=newTry?await call('new'):await api(demo?'demo':'open',{unit:key})}
+ catch(e){if(e.code==='attempt_changed')return;throw e}
  if(location.hash!==expected)return
  if(r.progress)course.progress=r.progress
  if(newTry)current?.pyEditor?.destroy()
@@ -1466,6 +1656,7 @@ async function openLesson(key,demo=false,newTry=false){
    const initial=await call('scene',{state:{seed:demo?0:a.seed}},c)
    if(current!==c||location.hash!==expected)return
    c.initial=structuredClone(initial.state)
+   c.plotView=plotView(initial,u.steps)
    c.initialMetrics=structuredClone(initial.metrics)
    c.pinScenes.set(JSON.stringify(initial.state),initial)
    result=Object.keys(a.state).length?await call('scene',{state:a.state},c):initial
@@ -1522,8 +1713,9 @@ async function openLesson(key,demo=false,newTry=false){
  <section class="timeline"><div class="player"><button id="previous" title="Шаг назад" aria-label="Шаг назад">‹</button><button id="play" title="Воспроизвести шаги">▶ Пуск</button><button id="next" title="Шаг вперёд" aria-label="Шаг вперёд">›</button><input id="step" aria-label="Шаг интерактива" type="range" min="0" max="${u.steps}"><small id="stepNumber"></small><select id="speed" aria-label="Скорость"><option value="2400">½×</option><option value="1200" selected>1×</option><option value="600">2×</option></select></div>
  <div class="frame"><strong id="frameTitle"></strong> <span id="frameDetail"></span> <small id="frameEnd"></small></div></section>
  <div class="figure" id="graphic"></div>
+ <div id="plotTools" class="row" hidden><span id="plotNotice" role="status"></span><button type="button" id="plotFit" aria-controls="graphic">Показать всё</button></div>
  ${['optimize','lr_schedule'].includes(u.engine)||result?.surface?`<label class="rotate">Повернуть поверхность<input id="angle" type="range" min="-180" max="180" value="${VIEW_ANGLE}"></label>`:''}
- <div class="row" id="editRow" ${u.editable?'':'hidden'}><select id="editMode" aria-label="Редактирование"><option value="move">Двигать точки</option><option value="A">Добавить A</option><option value="B">Добавить B</option><option value="swap">Сменить класс</option><option value="drop">Убрать точку</option></select><button id="undo" disabled>Отменить правку</button></div>
+ <div class="row" id="editRow" hidden><select id="editMode" aria-label="Редактирование"></select><button id="undo" disabled>Отменить правку</button></div>
  <h3 id="settingsTitle" tabindex="-1">Параметры</h3>
  <div class="knobs" id="knobs"></div><details class="moreKnobs" id="moreKnobs" hidden><summary>Дополнительно <small></small></summary><div class="knobs" id="moreKnobsList"></div></details>
  ${demo?'<h3 class="demoResultTitle">Результаты шага</h3>':''}<div id="formula"></div><div class="metrics" id="metrics"></div><p id="explain" class="muted"></p>
@@ -1569,6 +1761,7 @@ async function openLesson(key,demo=false,newTry=false){
    $('#reveal').setAttribute('aria-expanded',String(visible))
  }
  c.state=result?.state??{}
+ c.savedState=JSON.stringify(c.state)
  if(interactive){
    c.scene=result
    controls(c);showResult(c,result)
@@ -1634,7 +1827,7 @@ function editor(c){
  <textarea id="source" class="code" spellcheck="false" wrap="off" aria-label="Программа Python" ${c.demo?'readonly':'aria-describedby="editorTabHint"'}></textarea>
  ${c.demo?'':'<small id="editorTabHint">Tab вставляет отступ. Чтобы выйти из редактора, нажмите Esc, затем Tab.</small>'}
  ${c.demo?'':`<div id="codeActions" class="row"><button id="run" class="primary">▶ Запустить</button>${c.prep?'<button id="assess">Проверить задачу</button>':u.lab?'<button id="assess">Проверить функцию</button>':''}<button id="halt" disabled>Стоп</button><button id="save">Сохранить</button><button id="reload">Перечитать</button><button id="folder">Папка</button><button id="selectEdit">К правке</button>${original?`<button id="originalCode" hidden>Исходный пример</button>`:``}</div>
- <small id="file"></small><p class="compact">Программа выполняется с вашими правами на этом компьютере. Запускайте только знакомый код. Лимит ${u.lab?60:20} с.</p>
+ <small id="file"></small><p class="compact">Программа выполняется с вашими правами на этом компьютере. Запускайте только знакомый код. Лимит ${c.runTimeLimit} с.</p>
  <pre class="script" id="console" role="status">Здесь появится результат запуска.</pre>
  <div id="tracebackBar" class="tb-bar" hidden></div>
  <div id="labPlots" hidden></div>
@@ -1727,7 +1920,7 @@ function editor(c){
      tbBar.hidden=true;tbBar.replaceChildren()
      plotsEl.hidden=true;plotsEl.replaceChildren()
      pyEd.setErrorLine(null)
-     let j=await call('run',{checking,...(slot?{slot,example,hash:c.source.hash}:{})},c)
+     let j=await call('run',{checking,hash:c.source.hash,...(slot?{slot,example}:{})},c)
      c.job=j.id
      lockSelection(false)
      while(j.status==='running'){
@@ -1747,6 +1940,7 @@ function editor(c){
        plotsEl.hidden=false
      }
      if(j.passed){
+       c.labNeedsCheck=false
        c.attempt.phase=Math.max(c.attempt.phase||0,j.phase||2)
        progress(c,(await api('course')).progress)
        if($('#labStatus'))$('#labStatus').textContent=c.attempt.phase>=3?'✓ Функция проверена и отчёт сохранён. Лабораторная работа освоена.':'✓ Функция прошла проверку. Заполните сводку и наблюдения (от 50 знаков) для завершения.'
@@ -1755,6 +1949,12 @@ function editor(c){
      if(required){
        c.codePassed=j.status==='ok'
        $('#codeStatus').textContent=j.status==='ok'?'Есть результат. Проверьте ответы.':'Исправьте программу и запустите ещё раз.'
+     }
+   }catch(e){
+     if(!e.logged)throw e
+     if(current===c&&slot===c.prep?.slot){
+       log.textContent=e.message
+       toast(e.message)
      }
    }finally{lockSelection(false);disabled(false)}
  }
@@ -1793,7 +1993,7 @@ function tasks(c){
  })
  const u=c.unit,a=c.attempt,{list,at,to}=itinerary(c),next=list[at+1]
  const required=u.tasks.find(q=>q.codeRequired)
- const labReportHtml=u.lab?labForm(course.labForms[u.id],a):''
+ const labReportHtml=u.lab?labForm(course.labForms[u.id],a,c.labNeedsCheck):''
  const notes=u.lab?labReportHtml:`<section class="notes"><h3>Наблюдения</h3><p>Опишите, что вы изменили, как поменялся результат и почему. Текст сохраняется на этом компьютере и входит в отчёт.</p><textarea maxlength="6000" id="note" rows="7" aria-label="Наблюдения"></textarea>
  ${u.route==='extra'&&!c.prep?'<div class="row"><button class="primary" id="reflect">Завершить занятие</button></div><p id="reflectOutcome" role="status"></p>':'<button id="writeNote">Сохранить наблюдения</button>'}</section>`
  const warmup=required?`<section class="warmup"><h3>Попробуйте посчитать самостоятельно</h3>
@@ -1879,7 +2079,7 @@ function tasks(c){
      const summary=readLabSummary()
      const form=course.labForms[u.id]
      const outcome=$('#labOutcome')
-     if((c.attempt.phase||0)<2){
+     if((c.attempt.phase||0)<2||c.labNeedsCheck){
        outcome.className='feedback bad';outcome.textContent='Сначала пройдите проверку функции кнопкой «Проверить функцию».'
        return toast('Сначала проверьте функцию.')
      }
@@ -1965,15 +2165,32 @@ function tasks(c){
     feedback.className='';feedback.textContent=''
     $('#afterCheck').replaceChildren()
  }))
- all('[data-hint]').forEach(x=>x.onclick=async()=>{
-   let i=x.dataset.hint,h=await call('hint',{stage:i})
-   if(current!==c)return
-   x.textContent=['Подсказать действие','Проверить подстановку','Пример на других данных','Все подсказки открыты'][h.level-1]
-   x.disabled=h.level===4
-   const hint=$('#hint'+i)
-   const label=['С чего начать','Действие','Ход вычисления','Пример на других данных'][h.level-1]
-   const content=h.level<3?inline(h.hint):esc(h.hint)
-   hint.insertAdjacentHTML('beforeend',`<div class="note"><strong>${label} · ${h.level} из 4</strong><p style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</p></div>`)
+ all('[data-hint]').forEach(button=>{
+   const i=button.dataset.hint, box=$('#hint'+i)
+   const labels=['С чего начать','Действие','Ход вычисления','Пример на других данных']
+   const actions=['Подсказка','Подсказать действие','Проверить подстановку','Пример на других данных','Все подсказки открыты']
+   let hints=c.revealedHints?.[i]||[]
+   function showHints(){
+     button.textContent=actions[hints.length]
+     button.disabled=hints.length===labels.length
+     box.innerHTML=hints.map((text,j)=>{
+       const content=j<2?inline(text):esc(text)
+       return `<div class="note"><strong>${labels[j]} · ${j+1} из 4</strong><p style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</p></div>`
+     }).join('')
+   }
+   showHints()
+   button.onclick=async()=>{
+     if(button.hasAttribute('aria-busy'))return
+     button.setAttribute('aria-busy','true')
+     try{
+       const response=await call('hint',{stage:i,level:hints.length+1},c)
+       if(current!==c)return
+       hints=response.revealed
+       showHints()
+     }catch(e){
+       if(current===c&&e.code!=='attempt_changed')toast('Не удалось получить подсказку. Повторите попытку.')
+     }finally{button.removeAttribute('aria-busy')}
+   }
  })
  // Local feedback is formative. Only a full check records progress.
  all('[data-review]').forEach(x=>x.onclick=()=>checkAnswers(Number(x.dataset.review)))
@@ -2052,7 +2269,7 @@ function reportBody(data){
      `<section class="panel"><h3>${esc(p.unit)} · ${esc(p.label)}</h3><p>${date(p.created)} · шаг ${p.state.t} · вариант ${p.state.seed}</p><p>${esc(Object.entries(p.state.params).map(([k,v])=>k+' = '+num(v)).join(', '))}</p>${table(['Показатель','Значение'],Object.entries(p.metrics))}${p.figure?`<div class="shot">${p.figure}</div>`:''}</section>`).join('')}`
  })
  return `<h1>Машинное обучение · отчёт</h1>${who}<p>ML Course ${course.version} · ${new Date().toLocaleDateString('ru-RU')} · основная программа ${n} из ${core().length}</p>${diagnostic}
- <div class="panel"><h2>Прогресс</h2>${table(['Занятие','Тема','Результат'],course.units.filter(i=>i.route==='core'||i.id in data.progress).map(i=>[i.id,i.title,status(data.progress[i.id])]))}</div>
+ <div class="panel reportProgress"><h2>Прогресс</h2>${table(['Занятие','Тема','Результат'],course.units.filter(i=>i.route==='core'||i.id in data.progress).map(i=>[i.id,i.title,status(data.progress[i.id])]))}</div>
  ${attempts}${casesHtml}${pins}`
 }
 const sessionResults=new Map(),caseDrafts=new Map(),caseOrder=new Map()
@@ -2773,14 +2990,51 @@ function draftStatus(c,message,action){
    b.textContent='Разобраться';b.onclick=action;el.append(' ',b)
  }
 }
+function compareExperiment(c){
+ if(c!==current)return
+ const conflict=c.experimentConflict
+ modal('Опыт изменён в другой вкладке',`<p>Ваши изменения не заменили сохранённый опыт. Перед загрузкой сохранённой версии можно скачать свою и позже открыть её через импорт данных.</p>
+ <div class="row"><button id="keepExperiment">Скачать свой опыт</button>
+ <button id="readExperiment">Загрузить сохранённый опыт</button></div>`)
+ $('#keepExperiment').onclick=()=>download(c.unit.id+'-experiment.json',JSON.stringify({
+   unit:c.unit.id,version:course.version,state:c.gesture?.before??c.state
+ }))
+ $('#readExperiment').onclick=async()=>{
+   try{
+     stop();clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null
+     const n=++serial,result=await call('scene',{state:conflict.state},c)
+     if(c!==current||n!==serial)return
+     c.experimentConflict=null
+     c.stateVersion=conflict.stateVersion
+     c.savedState=JSON.stringify(result.state)
+     c.undo=[];$('#undo').disabled=true
+     showResult(c,result)
+     dlg.close()
+   }catch{toast('Не удалось загрузить сохранённый опыт. Повторите попытку.')}
+ }
+}
 function compareDraft(c){
- modal('Две версии черновика',`<p>Прежде чем перечитать изменения, скопируйте нужные данные из своей версии.</p>
+ if(c!==current)return
+ const changed=c.conflict.attempt
+ modal(changed?'Попытка изменилась':'Две версии черновика',`<p>${changed?esc(changed)+' ':''}Прежде чем перечитать изменения, скопируйте нужные данные из своей версии.</p>
  <label>Моя версия<textarea id="mine" rows="6" readonly></textarea></label>
- <label>Сохранённая версия<textarea id="theirs" rows="6" readonly></textarea></label>
- <div class="row"><button id="copyDraft">Скопировать свою</button><button id="readDraft">Перечитать сохранённую</button></div>`)
- $('#mine').value=JSON.stringify(c.pending,null,2);$('#theirs').value=JSON.stringify(c.conflict.draft,null,2)
- $('#copyDraft').onclick=async()=>{await navigator.clipboard.writeText($('#mine').value);toast('Скопировано')}
+  <label ${changed?'hidden':''}>Сохранённая версия<textarea id="theirs" rows="6" readonly></textarea></label>
+  <div class="row"><button id="copyDraft">Скопировать свою</button><button id="readDraft">${changed?'Открыть актуальную попытку':'Перечитать сохранённую'}</button></div>`)
+ const mine=changed?{unit:c.unit.id,state:c.gesture?.before??c.state,draft:c.pending??c.draft}:c.pending
+ $('#mine').value=JSON.stringify(mine,null,2)
+ if(!changed)$('#theirs').value=JSON.stringify(c.conflict.draft,null,2)
+ $('#copyDraft').onclick=async()=>{
+   try{await navigator.clipboard.writeText($('#mine').value);toast('Скопировано')}
+   catch{$('#mine').select();toast('Скопируйте выделенный текст с клавиатуры.')}
+ }
  $('#readDraft').onclick=async()=>{
+   if(changed){
+     clearTimeout(c.draftTimer);clearTimeout(saveTimer)
+     try{sessionStorage.removeItem(draftKey(c))}catch{}
+     current=null
+     location.reload()
+     return
+   }
    if(c.conflict.file){
      const draft={...c.draft,editor:undefined}
      if(c.prep&&draft.editors)delete draft.editors[c.prep.slot]
@@ -2831,8 +3085,9 @@ async function flushDraft(c){
           draftStatus(c,'Черновик сохранён в профиле')
        }
      }
-     return !c.pending
-   }catch{
+     return !c.pending&&!c.conflict
+   }catch(e){
+     if(e.code==='attempt_changed')return false
      draftStatus(c,'Черновик не сохранён. Проверьте соединение.',()=>flushDraft(c))
      return false
    }

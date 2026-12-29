@@ -145,9 +145,10 @@ def _parzen_loo(x,y,kind,adapt,hs):
 @register('02.04',17,True,h=('Ширина h',1.8,.05,5,.05),kind=('Ядро',3,KERNELS),adapt=('Окно',0,['Фиксированное','До 4-го соседа']),data=('Данные',0,['18 точек','Компактный класс среди рассеянного','120 точек демо лекции']),u=('Запрос x',0,-3,3,.1),v=('Запрос y',0,-3,3,.1))
 def parzen(rng,t,e,h,kind,adapt,data,u,v):
     x,y,ids=points(rng,e,[None,compact(),blobs()][data])
+    rank=min(4,len(x))
     def score(a):
         d=cdist(a,x)
-        width=np.maximum(1e-9,np.sort(d)[:,min(3,len(x)-1),None]) if adapt else np.full((len(d),1),h)
+        width=np.maximum(1e-9,np.sort(d)[:,rank-1,None]) if adapt else np.full((len(d),1),h)
         w=kernel(d/width,kind)
         if kind==4:
             logs=-2*(d/width)**2
@@ -160,12 +161,25 @@ def parzen(rng,t,e,h,kind,adapt,data,u,v):
     a,b=votes_[0]
     theta=np.linspace(0,2*np.pi,101)
     r=width[0,0]
-    return scene('Вклад каждого соседа',('Гауссовы веса разделены на максимальный вес для этого запроса. Решение сохраняется. ' if kind==4 else '')+'Окружность отмечает h. '+('При переменной ширине h равно расстоянию до 4-го соседа (при разных расстояниях три соседа строго внутри, четвёртый на границе). ' if adapt else '')+'У гауссова ядра есть влияние и за её пределами. Серые области показывают ничью или отсутствие голосов.',
-        rf'\sum_i w_i={a+b:.4g},\quad h={r:.4g}' if not adapt else rf'\sum_i w_i={a+b:.4g},\quad h=\rho_{{(4)}}={r:.4g}',
+    window=''
+    formula=rf'\sum_i w_i={a+b:.4g},\quad h='
+    if adapt:
+        if rank<4:
+            window='Осталось меньше четырёх точек, поэтому берём самого дальнего соседа. '
+        window+=f'Радиус определяем по расстоянию до {rank}-го соседа. '
+        distance=rf'\rho_{{({rank})}}'
+        if r==1e-9:
+            window+='Чтобы не делить на ноль, ширину ограничиваем снизу значением 10⁻⁹. '
+            distance=rf'\max({distance},10^{{-9}})'
+        else:
+            window+='Этот сосед лежит на границе окна, а все более близкие соседи внутри. '
+        formula+=distance+'='
+    return scene('Вклад каждого соседа',('Гауссовы веса разделены на максимальный вес для этого запроса. Решение сохраняется. ' if kind==4 else '')+'Окружность отмечает h. '+window+'У гауссова ядра есть влияние и за её пределами. Серые области показывают ничью или отсутствие голосов.',
+        formula+(r'10^{-9}' if r==1e-9 else f'{r:.4g}'),
         {'A':a,'B':b,'Решение':('веса ниже точности' if kind==4 else 'пустое окно') if a+b==0 else {0:'A',1:'B',-1:'ничья'}[winner(votes_)[0]]},
         ['№','Класс','d/h','Вес'],[(i+1,'AB'[j],d/r,z) for i,j,d,z in zip(ids,y,cdist([q],x)[0],w[0])],
-        **cloud(x,y,ids,focus=q,focusParam=['u','v'],stepLimit=len(x)-1,active=t%len(x),dotParam='__t__',heat=field(lambda a:winner(score(a)[0])),
-          lines=[curve('Ширина',u+r*np.cos(theta),v+r*np.sin(theta))] if r<6 else [],
+        **cloud(x,y,ids,focus=q,focusParam=['u','v'],windowRank=rank,stepLimit=len(x)-1,active=t%len(x),dotParam='__t__',heat=field(lambda a:winner(score(a)[0])),
+          lines=[curve('Ширина',u+r*np.cos(theta),v+r*np.sin(theta))],
           comparison=None if adapt else dict(title='Ошибка LOO по ширине окна (ничья — ошибка)',lines=[curve('LOO',hs,loo)],bounds=[0,5,0,max(.05,loo.max())*1.06],axes=['Ширина h','Доля ошибок'],cursor=h,cursorParam='h',focus=[h,_parzen_loo(x,y,kind,0,[h])[0]])))
 
 

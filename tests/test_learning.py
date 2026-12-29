@@ -366,7 +366,7 @@ def test_p0_frontend_hotfixes_and_live_transfer(tmp_path):
     for dead in ("'08.05'", "'02.05'", "'07.01'"):
         assert dead not in locked_text
     assert 'new AbortController()' in app_js and "e.name==='AbortError'" in app_js
-    debounce_match=re.search(r'function rerender\(delay=(\d+)\)',app_js)
+    debounce_match=re.search(r'function rerender\(delay=(\d+)(?=[,)])',app_js)
     assert debounce_match and 80<=int(debounce_match.group(1))<=100
     assert "if(!base.poe)" in app_js and "call('forecast'" in app_js and 'id="liveBonus"' in app_js and 'Выполнено ✓' in app_js
     s=Service(tmp_path)

@@ -9,14 +9,21 @@ def _line_handles(w,b,span=2.7):
     if norm<=1e-8:return None
     n=w/norm; d=np.array([-n[1],n[0]])
     mid=-b*w/norm**2
-    lo,hi=-span*1.5,span*1.5
-    for c,u in zip(mid,d):
-        if abs(u)>1e-9:
-            t1,t2=(-span-c)/u,(span-c)/u
+    # Intersect the actual line with the preferred central square, then the
+    # visible plot. A learned separator may miss the central square entirely.
+    for radius in (span,4.):
+        lo,hi=-np.inf,np.inf
+        for c,u in zip(mid,d):
+            if abs(u)<1e-12:
+                if abs(c)>radius:break
+                continue
+            t1,t2=(-radius-c)/u,(radius-c)/u
             lo=max(lo,min(t1,t2));hi=min(hi,max(t1,t2))
-    if lo>=hi:lo,hi=-2.,2.
-    p1=mid+(lo+.1*(hi-lo))*d; p2=mid+(hi-.1*(hi-lo))*d
-    return dict(p1=[float(p1[0]),float(p1[1])],p2=[float(p2[0]),float(p2[1])],kind='normal_bias',params=['angle','bias'],activate={'line':1})
+        else:
+            if hi-lo<.65:continue  # Avoid two overlapping drag targets.
+            p1=mid+(lo+.1*(hi-lo))*d; p2=mid+(hi-.1*(hi-lo))*d
+            return dict(p1=p1.tolist(),p2=p2.tolist(),kind='normal_bias',params=['angle','bias'],activate={'line':1})
+    return None
 
 
 def _svm_core(rng,t,e,C,outlier,line,angle,bias):
@@ -50,10 +57,11 @@ def _svm_core(rng,t,e,C,outlier,line,angle,bias):
 def svm_band(rng,t,e,C,line,outlier,angle,bias):
     x,y,ids,m,alpha,w,b,margins,slacks,norm,i,lines,handles=_svm_core(rng,t,e,C,outlier,line,angle,bias)
     width=2/norm if norm>1e-8 else None
+    margin=margins.min()/norm if norm>1e-8 else None
     return scene('Ширина разделяющей полосы',
-        'Синее кольцо отмечает выбранную точку. Отступ M меньше единицы означает нарушение ξ = 1 − M. Перетаскивайте маркеры на прямой, чтобы самостоятельно построить самую широкую полосу (в режиме «Своя» длина нормали равна 1).',
+        'Синее кольцо отмечает выбранную точку. При M < 1 нарушение ξ = 1 − M. Ширина между линиями s = −1 и s = 1 равна 2/‖w‖. В режиме «Своя» она всегда равна 2. Двигайте маркеры и увеличивайте геометрический запас min Mᵢ/‖w‖. При положительном запасе все точки разделены правильно, а пустая симметричная полоса вдвое шире запаса.',
         rf'J=\tfrac12\cdot {norm:.3f}^2+{C}\cdot {slacks.sum():.3f}',
-        {'Ширина':width,'Функционал':.5*norm**2+C*slacks.sum(),'M':margins[i],'ξ':slacks[i]},
+        {'Ширина':width,'Геометрический запас':margin,'Функционал':.5*norm**2+C*slacks.sum(),'M':margins[i],'ξ':slacks[i]},
         ['№','M','ξ','Cξ'],[(j+1,r,z,C*z) for j,r,z in zip(ids,margins,slacks)],
         **cloud(x,y,ids,stepLimit=len(y)-1,heat=field(lambda u:(u@w+b>=0).astype(int)),active=i,dotParam='__t__',
                 emphasis=slacks,lines=lines,lineHandles=handles),
@@ -178,7 +186,10 @@ def svr(rng,t,e,epsilon,C,gamma,h):
     x,y=xys.T
     t=t%len(y)
     m=SVR(C=C,epsilon=epsilon,gamma=gamma,tol=1e-8).fit(x[:,None],y)
-    u=np.linspace(-3,3,121)
+    # Keep the original sample grid. Extend both predictions to observations
+    # outside it, including edits in experiments saved by earlier versions.
+    u=np.unique(np.r_[np.linspace(min(-3.,x.min()),-3,61),np.linspace(-3,3,121),
+                      np.linspace(3,max(3.,x.max()),61),x[(x < -3)|(x > 3)]])
     d=((x-u[:,None])/h)**2
     weights=np.exp(-.5*(d-d.min(axis=1,keepdims=True)))
     nw=weights@y/weights.sum(1)

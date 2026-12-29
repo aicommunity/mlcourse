@@ -8,6 +8,8 @@ from textwrap import wrap
 
 import numpy as np
 
+from .submission import checker_script
+
 BANK = {}
 # A changed assessment invalidates the corresponding evidence, never personal files.
 CODE = {
@@ -1166,6 +1168,10 @@ add('11.12','У полносвязной сети два скрытых слоя
     ('Сколько параметров во всей сети?','(d+1)*a+(a+1)*a+a+1','Добавьте выходной нейрон с a весами и смещением.'))
 
 def harness(key, seed):
+    return checker_script(checks(key, seed))
+
+
+def checks(key, seed):
     inputs = []
     for i in range(500):
         q, expected, _, _ = problem(key, seed + i, 2)
@@ -1177,8 +1183,7 @@ def harness(key, seed):
     if len(inputs) < 4:
         raise ValueError('Мало разных вариантов')
     inputs = inputs[1:] + inputs[:1]
-    return f'''from solution import solve
-import math
+    return f'''import math
 import numpy as np
 for values, lower, upper in {inputs!r}:
     call_values = {{k: np.array(v) if isinstance(v, list) else v for k, v in values.items()}}

@@ -20,6 +20,15 @@ def fingerprint(s):
     return hashlib.sha256(s.encode('utf8')).hexdigest()
 
 
+class AttemptChanged(ValueError):
+    """The client still refers to another profile generation or attempt."""
+
+
+def state_version(state):
+    # A content token works for existing databases without a schema migration.
+    return fingerprint(json.dumps(state, sort_keys=True))
+
+
 HISTORY=json.loads((Path(__file__).parent/'course'/'history.json').read_text(encoding='utf8'))
 
 
@@ -33,6 +42,26 @@ def model_version(key):
     import inspect
     m=model(key)
     return fingerprint(inspect.getsource(m.calc)+repr((m.steps,m.controls)))[:16]
+
+
+# Tested 0.0.3 / pre-release 0.0.4 state formats. Keep compatibility directional
+# and preserve the original numbers even if a corrected model recalculates them.
+_SNAPSHOT_COMPATIBILITY = {
+    ('01.04', '90e834cae9340276', '2275f76f911a330a'),  # point labels after deletion
+    ('01.05', '956bc721c69dbd25', '0918d07c66a78026'),  # 0.0.3
+    ('01.05', '0849da87014ddc7b', '0918d07c66a78026'),  # collapsed polynomial domain
+    ('02.04', 'b437b0378600abc5', 'fcb3b76032fc29e4'),  # 0.0.3
+    ('02.04', '9bfd59067d4cb6dc', 'fcb3b76032fc29e4'),  # adaptive neighbor rank
+    ('04.01', 'b941ad330b3e3134', '91a3f71fde56f897'),  # geometric margin added
+    ('04.08', 'c56be1f97cec8f56', '4bc0c3d6d3f79c14'),  # longer prediction grid
+}
+
+
+def _snapshot_current(key, row):
+    if not row['engine'] or key not in UNITS or row['topic'] != topic(key):
+        return False
+    current = model_version(key)
+    return row['engine'] == current or (key, row['engine'], current) in _SNAPSHOT_COMPATIBILITY
 
 
 class Store:
@@ -134,7 +163,7 @@ class Store:
             if change is not None:
                 dbrow=db.execute('SELECT unit,revision,active FROM attempts WHERE id=?',(a['id'],)).fetchone()
                 if change.get('owner')!=owner or not dbrow or tuple(dbrow)!=(a['unit'],a['revision'],1):
-                    raise ValueError('Профиль или попытка изменились. Скопируйте свой текст и откройте курс заново.')
+                    raise AttemptChanged('Профиль или попытка изменились. Скопируйте свой текст и откройте курс заново.')
                 desired=change['draft']
                 if not isinstance(desired,dict):raise ValueError('Проверьте содержимое черновика.')
                 if desired!=body:
@@ -203,6 +232,26 @@ class Store:
                 if check:
                     db.execute('UPDATE prep_slots SET last_check=? WHERE slot=?',(item['id'],slot))
 
+    def confirmed_check(self,a,source_hash):
+        """Only issue fresh credit for a completed checker. Existing credits stay valid."""
+        cp=a.get('code_pass') or {}
+        if cp.get('status')!='ok' or cp.get('hash')!=source_hash:return False
+        if a['phase']==3 and a.get('accepted_job') and a['accepted_job']==cp.get('job'):
+            return True
+        if 'checkCompleted' in cp:return cp['checkCompleted'] is True
+        # 0.0.3 treated a clean early interpreter exit as success. The lab's
+        # final line is in code_pass, whereas lesson checks ended with a number.
+        if a['unit'].startswith('P.'):
+            return cp.get('output','').endswith('Проверены новые примеры и форма результата.')
+        with self.db() as db:
+            row=db.execute("""SELECT result FROM executions WHERE job=? AND attempt=? AND unit=?
+                              AND hash=? AND checking=1 AND status='ok'""",
+                           (cp.get('job'),a['id'],a['unit'],source_hash)).fetchone()
+        if not row or not row['result']:return False
+        lines=json.loads(row['result']).get('output','').strip().splitlines()
+        return (len(lines)>=2 and lines[-1]==cp.get('output') and
+                lines[-2].endswith('Проверены четыре набора. Ответ для вашего варианта'))
+
     def finish_run(self,result):
         learning=None
         with self.db() as db:
@@ -212,7 +261,9 @@ class Store:
                 learning=prep_store.finish(self,db,r,result)
             elif result['status']=='ok' and r['checking']:
                 aid=r['attempt']
-                cp=dict(status='ok',job=r['job'],hash=r['hash'],
+                # Jobs.worker has verified the checker's per-run completion marker.
+                result['checkCompleted']=True
+                cp=dict(status='ok',job=r['job'],hash=r['hash'],checkCompleted=True,
                         output=(result['output'].strip().splitlines() or [''])[-1])
                 sql="UPDATE attempts SET code_pass=?"
                 if r['unit'].startswith('P.'):
@@ -241,14 +292,18 @@ class Store:
             if not r:raise ValueError('Запуск этой попытки не найден.')
             return json.loads(r['result']) if r['result'] else dict(id=jid,unit=r['unit'],attempt=aid,status=r['status'],plots=[],output='')
 
-    def attempt(self,key,new=False,*,create=True):
+    def attempt(self,key,new=False,*,create=True,previous=None,profile=None):
         assert key in UNITS
         rev=revision(key)
         with self.db() as db:
             r=db.execute('SELECT * FROM attempts WHERE unit=? AND active=1 ORDER BY id DESC LIMIT 1',(key,)).fetchone()
+            if profile is not None and profile!=self.owner(db):
+                raise AttemptChanged('Профиль изменился.')
+            if previous is not None and (not r or r['id']!=previous or r['revision']!=rev or r['topic']!=topic(key)):
+                raise AttemptChanged('В другой вкладке открыт новый вариант.')
             if new or not r or r['revision']!=rev or r['topic']!=topic(key):
                 if not create:
-                    raise ValueError('Откройте актуальную редакцию занятия.')
+                    raise AttemptChanged('Откройте актуальную редакцию занятия.')
                 seed=secrets.randbelow(2**30)
                 if r and UNITS[key]['route']=='core':
                     old=questions(key,r['seed'])
@@ -271,7 +326,22 @@ class Store:
         query='UPDATE attempts SET '+','.join(k+'=?' for k in fields)+' WHERE id=? AND active=1'
         with self.db() as db:
             if db.execute(query,args+[a['id']]).rowcount!=1:
-                raise ValueError('Открыта другая попытка. Обновите занятие.')
+                raise AttemptChanged('Открыта другая попытка. Обновите занятие.')
+
+    def save_experiment(self,a,owner,state,base):
+        # Compare and write under the profile lock, also across course processes.
+        with self.db() as db:
+            row=db.execute('SELECT state FROM attempts WHERE id=? AND unit=? AND revision=? AND active=1',
+                           (a['id'],a['unit'],a['revision'])).fetchone()
+            if not row or self.owner(db)!=owner:
+                raise AttemptChanged('Профиль или попытка изменились.')
+            saved=json.loads(row['state'])
+            if state!=saved:
+                if base!=state_version(saved):
+                    return dict(conflict=True,state=saved,stateVersion=state_version(saved))
+                db.execute('UPDATE attempts SET state=? WHERE id=?',(json.dumps(state),a['id']))
+                saved=state
+            return dict(ok=True,stateVersion=state_version(saved))
 
     def progress(self):
         with self.db() as db:
@@ -322,7 +392,7 @@ class Store:
         with self.db() as db:
             rows=db.execute('SELECT * FROM snapshots WHERE unit=? ORDER BY id DESC',(key,)).fetchall()
         return [dict(dict(r),state=json.loads(r['state']),metrics=json.loads(r['metrics']),
-                     archived=not r['engine'] or key not in UNITS or r['topic']!=topic(key) or r['engine']!=model_version(key)) for r in rows]
+                     archived=not _snapshot_current(key,r)) for r in rows]
 
     def log(self,key,action,duration=0.):
         if key not in UNITS or action not in ('open','run','check','pass','hint','new'):return

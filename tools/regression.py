@@ -54,6 +54,17 @@ BROWSER = [
     "ui_plot_scale --browser firefox",
     "ui_project",
     "ui_project --browser firefox",
+    "ui_review_state",
+    "ui_concurrent --browser both",
+    "ui_point_selection --browser chromium",
+    "ui_point_selection --browser firefox",
+    "ui_progress_print",
+    "ui_gestures",
+    "ui_gestures --browser firefox",
+    "ui_viewport",
+    "ui_viewport --browser firefox",
+    "ui_graph_coverage --browser chromium",
+    "ui_graph_coverage --browser firefox",
 ]
 FULL = [
     "coverage run --branch --source mlcourse -m pytest -q --tb=short",
@@ -109,7 +120,11 @@ def check(tier, jobs=1, old=None):
     if old:
         commands.append('tools.check_upgrade')
     lock = threading.Lock()
-    groups = {c.split()[0]:threading.Lock() for c in commands}
+    # Keep both browsers of one check serial without blocking a second worker.
+    # Order within a group also makes coverage.json wait for pytest.
+    groups = {}
+    for i,command in enumerate(commands):
+        groups.setdefault(command.split()[0], []).append(i)
 
     def run(i):
         command = commands[i]
@@ -118,8 +133,12 @@ def check(tier, jobs=1, old=None):
             argv += ['--old', str(old.resolve())]
         if command == "coverage json":
             argv += ["-o", str(out / "coverage.json")]
+        if argv[3] == 'tools.ui_graph_coverage':
+            argv += ['--output', str(out / f'graphs-{argv[-1]}.json')]
+        if argv[3] == 'tools.ui_progress_print':
+            argv += ['--output', str(out / 'print')]
         log = out / f"{i + 1:02d}-{argv[3]}.log"
-        with groups[argv[3]], log.open("wb") as stream:
+        with log.open("wb") as stream:
             start = time.monotonic()
             print(command, flush=True)
             result = subprocess.run(argv, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
@@ -131,13 +150,17 @@ def check(tier, jobs=1, old=None):
             (out / "results.json").write_text(json.dumps(records, indent=2), encoding="utf8")
         print("FAIL" if result.returncode else "OK", elapsed, "seconds", log.name, flush=True)
 
-    def task(i):
-        run(i)
-        if tier=='full' and i==0:
-            run(1)  # coverage.json depends on the completed pytest process.
+    def task(indices):
+        for i in indices:
+            run(i)
 
+    queue = list(groups)
+    if jobs>1 and tier=='full':
+        # Both complete scene traversals can outlast the other browser checks.
+        queue.remove('tools.ui_graph_coverage')
+        queue.insert(1, 'tools.ui_graph_coverage')
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(task,[i for i in range(len(commands)) if tier!='full' or i!=1]))
+        list(pool.map(task, (groups[name] for name in queue)))
     return int(any(r["status"] for r in records))
 
 
