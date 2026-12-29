@@ -106,14 +106,14 @@ def chromium_print(browser_type):
         yield render
 
 
-def verify(pdf, progress, with_name):
+def verify(pdf, statuses, with_name):
     pages = PdfReader(io.BytesIO(pdf)).pages
     texts = []
     for page in pages:
         assert abs(float(page.mediabox.width)-595) < 2 and abs(float(page.mediabox.height)-842) < 2
         texts.append("".join(page.extract_text().split()))
     assert ("ReportMarker" in texts[0]) == with_name
-    expected = [k for k, unit in UNITS.items() if k in progress or unit["route"] == "core"]
+    expected = [k for k, unit in UNITS.items() if k in statuses or unit["route"] == "core"]
     header = "ЗанятиеТемаРезультат"
     labels = {-1: "Нужнаповторнаяпроверка", 0: "Изучается", 1: "Первыйрасчёт",
               2: "Практикавыполнена", 3: "Освоено"}
@@ -134,7 +134,7 @@ def verify(pdf, progress, with_name):
           header in texts[0] and expected[0] in texts[0], flush=True)
     assert header in texts[0] and expected[0] in texts[0], "Progress missing from page one"
     assert len(rows) >= 2
-    expected_rows = [key + "".join(UNITS[key]["title"].split()) + labels.get(progress.get(key), "Неначато")
+    expected_rows = [key + "".join(UNITS[key]["title"].split()) + labels.get(statuses.get(key), "Неначато")
                      for key in expected]
     assert "".join(rows) == "".join(expected_rows), "Missing, duplicated or incorrect progress rows"
 
