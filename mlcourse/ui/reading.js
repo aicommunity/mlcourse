@@ -333,19 +333,32 @@ export function miniPrediction(container,spec,answers={},transfer=null){
 
 // SVG labels are real text. Cancel native selection only for the active drag.
 export function bindFigureDrag(host,move){
- let pointer=null
- const end=e=>{
-   if(pointer!==e.pointerId)return
+ let pointer=null,initial,scope
+ const slider=host.parentElement.querySelector('input[type=range]')
+ const end=(e,commit=false)=>{
+   if(pointer===null||pointer!==e.pointerId)return
+   scope.abort()
    pointer=null
    host.classList.remove('dragging')
    if(host.hasPointerCapture(e.pointerId))host.releasePointerCapture(e.pointerId)
+   if(!commit&&slider&&slider.value!==initial){slider.value=initial;slider.oninput()}
  }
  host.onpointerdown=e=>{
-   if(pointer!==null||e.button!==0||!e.target.closest('svg'))return
+   if(pointer!==null||e.button!==0||!e.isPrimary||!e.target.closest('svg'))return
    e.preventDefault()
    pointer=e.pointerId
+   initial=slider?.value
    host.classList.add('dragging')
    host.setPointerCapture(pointer)
+   scope=new AbortController()
+   const cancel=()=>end(e)
+   const options={signal:scope.signal}
+   window.addEventListener('keydown',key=>{
+     if(key.key==='Escape'){key.preventDefault();key.stopPropagation();cancel()}
+   },{...options,capture:true})
+   window.addEventListener('blur',cancel,options)
+   window.addEventListener('hashchange',cancel,options)
+   window.addEventListener('lostpointercapture',end,{...options,capture:true})
    move(e)
  }
  host.onpointermove=e=>{
@@ -354,7 +367,8 @@ export function bindFigureDrag(host,move){
    if(!rect||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return end(e)
    move(e)
  }
- host.onpointerup=host.onpointercancel=host.onlostpointercapture=host.onpointerleave=end
+ host.onpointerup=e=>end(e,true)
+ host.onpointercancel=host.onpointerleave=end
 }
 
 function renderBody(name,spec){

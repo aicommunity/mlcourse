@@ -38,10 +38,10 @@ def test_robot24_distinct_questions_and_rounding():
 
 
 @pytest.mark.parametrize("name,model,split,expected",[
-    ("robot2","knn","random",.98662), ("robot2","knn","group",.98479),
+    ("robot2","knn","random",.98662),
     ("robot2","knn","time",.95908), ("robot2","tree","random",1),
     ("robot2","tree","group",1), ("robot4","knn","random",.96426),
-    ("robot4","knn","group",.96573), ("robot24","knn","random",.86033),
+    ("robot24","knn","random",.86033),
     ("robot24","knn","time",.71991),
 ])
 def test_robot_scores_match_explanations(name,model,split,expected):
@@ -51,6 +51,26 @@ def test_robot_scores_match_explanations(name,model,split,expected):
         i=0 if split=="random" else 2
         answer=data["metrics"]["Контроль"]
         assert cases.check_questions(name,{f"q{i+1}":answer})["verdict"][i]
+
+
+@pytest.mark.parametrize("name,sizes,errors",[
+    ("robot2",[1086,1096,1079,1094,1101],[15,15,17,8,24]),
+    ("robot4",[1093,1091,1091,1095,1086],[37,38,30,37,44]),
+])
+def test_robot_groups_and_knn_explanation(name,sizes,errors):
+    X=cases.xy(name)[0].to_numpy(dtype=float)
+    folds=list(cases._robot_group_splits(X))
+    assert [len(va) for _,va in folds]==sizes
+    np.testing.assert_array_equal(np.sort(np.concatenate([va for _,va in folds])),np.arange(len(X)))
+    for tr,va in folds:
+        assert set(map(tuple,X[tr])).isdisjoint(map(tuple,X[va]))
+
+    blocks=cases.estimate(name,"knn","group",5)[0]
+    assert [np.count_nonzero(y!=pred) for _,(y,pred) in blocks]==errors
+    expected=np.mean([1-e/n for e,n in zip(errors,sizes)])
+    data=cases.compare(name,"knn","group")
+    assert data["metrics"]["Контроль"]==pytest.approx(expected,abs=5e-9)
+    assert f"{expected:.5f}".replace(".",",") in cases.check_questions(name,{"q2":0})["why"][1]
 
 
 def test_meter_centered_ranks():

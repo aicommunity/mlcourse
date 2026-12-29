@@ -25,6 +25,19 @@ from .cases import CASES,compare,public_questions,check_questions
 
 UI=BASE/'ui'
 
+
+def _number_hints(key, seed, stage, level):
+    """Rebuild only the revealed prefix for this variant, without logging help."""
+    if not isinstance(level, int) or level < 1:
+        return []
+    hints = problems.problem(key, seed, stage)[2]
+    revealed = [hints[1], hints[0], hints[2]][:level]
+    if level >= 4:
+        ex = problems.problem(key, seed, stage, example=True)[0]
+        revealed.append(ex['story']+' '+ex['question']+'\n'+ex['code']+' → '+ex['answer'])
+    return revealed
+
+
 DIAGNOSTIC_QUESTIONS=[
     {
         'id':'py1',
@@ -337,7 +350,10 @@ class Service:
                 src=db.source(a)
                 cp=a.get('code_pass') or {}
                 code_passed=bool(key in problems.CODE and cp.get('status')=='ok' and cp.get('hash')==src['hash'])
-                return dict(unit=lesson(key,a['seed']),attempt=a,pins=db.pins(key),source=src,prep=practice,
+                unit=lesson(key,a['seed'])
+                revealed={str(i):_number_hints(key,a['seed'],i,a['hints'][str(i)])
+                          for i in range(len(unit['tasks'])) if str(i) in a['hints']}
+                return dict(unit=unit,attempt=a,pins=db.pins(key),source=src,prep=practice,revealedHints=revealed,
                             previousEditions=db.previous_editions(key),
                             progress=db.progress(),codePassed=code_passed,journalVariant=self.journal.variant(key,a),**db.draft(a))
             if b.get('profileId') and b['profileId']!=db.draft(a)['owner']:
@@ -482,16 +498,20 @@ class Service:
                 return result
             if op=='hint':
                 i=int(b['stage'])
+                if key not in problems.BANK or i not in range(3):
+                    raise ValueError('Неизвестное числовое задание.')
                 levels=a['hints']
                 k=str(i)
-                hints=problems.problem(key,a['seed'],i)[2]
-                ex=problems.problem(key,a['seed'],i,example=True)[0]
-                hints=[hints[1],hints[0],hints[2]]+[ex['story']+' '+ex['question']+'\n'+ex['code']+' → '+ex['answer']]
-                levels[k]=min(levels.get(k,0)+1,len(hints))
+                previous=levels.get(k,0)
+                level=min(max(previous,0)+1,4) if isinstance(previous,int) else 1
+                hints=_number_hints(key,a['seed'],i,level)
+                if previous==4:
+                    return dict(hint=hints[-1],level=level,revealed=hints)
+                levels[k]=level
                 db.update(a,hints=levels)
                 db.log(key,'hint')
                 self.journal.learning('help',key,a,item=f'number{i}',skill='calculation',level=levels[k])
-                return dict(hint=hints[levels[k]-1],level=levels[k])
+                return dict(hint=hints[-1],level=level,revealed=hints)
             if op=='review' and key not in problems.BANK and choices.BANK.get(key):
                 raw_picked=b.get('choices') if isinstance(b.get('choices'),dict) else (b.get('answers') if isinstance(b.get('answers'),dict) else {})
                 picked={str(k).lstrip('c'):v for k,v in raw_picked.items()}

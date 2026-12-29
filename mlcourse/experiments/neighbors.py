@@ -165,7 +165,7 @@ def parzen(rng,t,e,h,kind,adapt,data,u,v):
         {'A':a,'B':b,'Решение':('веса ниже точности' if kind==4 else 'пустое окно') if a+b==0 else {0:'A',1:'B',-1:'ничья'}[winner(votes_)[0]]},
         ['№','Класс','d/h','Вес'],[(i+1,'AB'[j],d/r,z) for i,j,d,z in zip(ids,y,cdist([q],x)[0],w[0])],
         **cloud(x,y,ids,focus=q,focusParam=['u','v'],stepLimit=len(x)-1,active=t%len(x),dotParam='__t__',heat=field(lambda a:winner(score(a)[0])),
-          lines=[curve('Ширина',u+r*np.cos(theta),v+r*np.sin(theta))] if r<6 else [],
+          lines=[curve('Ширина',u+r*np.cos(theta),v+r*np.sin(theta))],
           comparison=None if adapt else dict(title='Ошибка LOO по ширине окна (ничья — ошибка)',lines=[curve('LOO',hs,loo)],bounds=[0,5,0,max(.05,loo.max())*1.06],axes=['Ширина h','Доля ошибок'],cursor=h,cursorParam='h',focus=[h,_parzen_loo(x,y,kind,0,[h])[0]])))
 
 

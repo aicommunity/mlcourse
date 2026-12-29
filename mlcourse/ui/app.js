@@ -2,6 +2,7 @@ import {exerciseBlock,prepStatus,prepPractice,prepFeedback,setupPrep} from './pr
 import {illustration,setupFigures} from './reading.js'
 import {illustrate} from './derivations.js'
 import {frame} from './steps.js'
+import {plotView,snapshotView} from './viewport.js'
 import {esc,num,charts,renderCharts,cartesian,isIsometric,table,color,surface} from './plots.js'
 import {note,enter,apiCall,changeView,pythonBusy,leave,flush,trace,configureJournal} from './journal.js'
 import {modeChoice,journalPanel,mountJournal} from './journal-panel.js'
@@ -349,7 +350,20 @@ function renderDagSection(host){
      if(fr!==to&&pos[fr]&&pos[to])chapEdges.add(fr+'>'+to)
    }
  }
- let activeChap='all'
+ // Keep the filter and all three scroll positions with this history entry.
+ const restored=history.state?.mapChapter
+ let activeChap=chapOrder.includes(restored)?restored:'all'
+ const saveMapView=()=>{
+   if(!host.isConnected||location.hash!=='#map')return
+   const mapScroll={y:window.scrollY,overview:overview.scrollLeft,board:boardWrap.scrollLeft}
+   history.replaceState({...history.state,mapChapter:activeChap,mapScroll},'')
+ }
+ const selectChapter=chapter=>{
+   activeChap=chapter
+   drawOverview();drawFilters();drawBoard()
+   boardWrap.scrollLeft=0
+   saveMapView()
+ }
  const states=course.units.map(unitState)
  const doneN=states.filter(s=>s==='done').length,readyN=states.filter(s=>s==='ready').length,lockedN=states.filter(s=>s==='locked').length
  host.innerHTML=`<div class="row spread"><div><h1>Карта курса</h1><p class="muted">Стрелка ведёт от занятия к тем, что на него опираются. Все занятия открыты; карта подсказывает удобный порядок.</p><small>Освоено ${doneN} из ${course.units.length} · Можно начинать: ${readyN} · Сначала пройти предыдущие: ${lockedN}</small></div>
@@ -388,7 +402,7 @@ function renderDagSection(host){
    }).join('')
    svg.innerHTML=`<defs><marker id="dagArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="#6d8c86"/></marker></defs>${edgePaths}${nodes}`
    svg.querySelectorAll('.dagChapNode').forEach(g=>{
-     const pick=()=>{activeChap=activeChap===g.dataset.chap?'all':g.dataset.chap;drawOverview();drawFilters();drawBoard()}
+     const pick=()=>selectChapter(activeChap===g.dataset.chap?'all':g.dataset.chap)
      g.onclick=pick
      g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}}
    })
@@ -397,7 +411,10 @@ function renderDagSection(host){
    const bar=$('#dagFilters')
    if(!bar)return
    bar.innerHTML=[['all','Все главы'],...chapOrder.map(m=>[m,m])].map(([k,label])=>`<button type="button" class="dagFilterBtn ${activeChap===k?'primary':''}" data-filter="${k}">${esc(label)}</button>`).join('')
-   bar.querySelectorAll('button').forEach(b=>b.onclick=()=>{activeChap=b.dataset.filter;drawOverview();drawFilters();drawBoard()})
+   bar.querySelectorAll('button').forEach(b=>{
+     b.setAttribute('aria-pressed',String(b.dataset.filter===activeChap))
+     b.onclick=()=>selectChapter(b.dataset.filter)
+   })
  }
  const wireEdgeOverlay=(board,edges)=>{
    board._dagRo?.disconnect()
@@ -478,7 +495,7 @@ function renderDagSection(host){
      }).join('')
      board.className='dagBoard is-all'
      board.innerHTML=`<svg class="dagBoardSvg" aria-hidden="true"></svg><div class="dagLanes">${lanes}</div>`
-     board.querySelectorAll('[data-open-chap]').forEach(btn=>btn.onclick=()=>{activeChap=btn.dataset.openChap;drawOverview();drawFilters();drawBoard()})
+     board.querySelectorAll('[data-open-chap]').forEach(btn=>btn.onclick=()=>selectChapter(btn.dataset.openChap))
      wireEdgeOverlay(board,edges)
    }else{
      const items=group(activeChap),inSet=new Set(items.map(u=>u.id))
@@ -503,7 +520,20 @@ function renderDagSection(host){
      wireEdgeOverlay(board,edges)
    }
  }
+ const overview=host.querySelector('.dagOverviewWrap'),boardWrap=host.querySelector('#dagBoardWrap')
  drawOverview();drawFilters();drawBoard()
+ const position=history.state?.mapScroll
+ if(position){
+   overview.scrollLeft=position.overview
+   boardWrap.scrollLeft=position.board
+   window.scrollTo(0,position.y)
+ }
+ // A lesson link may be activated before the last scroll event is delivered.
+ host.addEventListener('click',e=>{if(e.target.closest('a'))saveMapView()},true)
+ const scope=new AbortController()
+ window.addEventListener('hashchange',()=>scope.abort(),{once:true})
+ window.addEventListener('scrollend',saveMapView,{capture:true,signal:scope.signal})
+ window.addEventListener('pagehide',saveMapView,{signal:scope.signal})
 }
 function home(){
  let list=core(),done=list.filter(u=>course.progress[u.id]===3).length
@@ -566,7 +596,8 @@ async function remember(c=current){
  if(!c||c.demo||!c.state)return
  clearTimeout(saveTimer)
  if(!await flushDraft(c)){if(c.conflict)compareDraft(c);else toast('Сначала сохраните черновик.');return false}
- const payload={state:c.state,owner:c.owner}
+ // Parameter previews and brush strokes may last longer than the autosave delay.
+ const payload={state:c.gesture?.before??c.state,owner:c.owner}
  if(c.unit.lab){
    const summary=readLabSummary()||c.attempt.labSummary
    if(summary)payload.summary=summary
@@ -577,16 +608,38 @@ async function remember(c=current){
  }
  await call('remember',payload,c)
 }
+let displayedEntry,returningToEditor
+function cancelNavigation(prev){
+ // Back already selected the map's entry. Replacing it would erase the chapter
+ // and its scroll positions. Return to the live editor without reopening it.
+ if(location.hash==='#map'&&history.state?.visited){
+   const destination=window.navigation?.currentEntry
+   if(destination&&displayedEntry?.index>=0&&displayedEntry.index!==destination.index){
+     returningToEditor=displayedEntry.key
+     history.go(displayedEntry.index-destination.index)
+   }else{
+     // Older browsers cannot identify the original entry in the history stack.
+     history.pushState({visited:true},'',prev.hash)
+   }
+ }else history.replaceState(null,'',prev.hash)
+ viewsForBack=false
+}
 async function navigate(){
  if(!course)return
- if(busy){toast('Остановите программу перед переходом.');history.replaceState(null,'',current.hash);return}
+ if(returningToEditor){
+   const restored=window.navigation?.currentEntry?.key===returningToEditor
+   returningToEditor=null
+   if(restored){viewsForBack=false;return}
+ }
+ if(busy){toast('Остановите программу перед переходом.');return cancelNavigation(current)}
  let prev=current
- if(prev?.dirty&&!(await uiConfirm('Несохранённый код','В редакторе есть несохранённый код. Перейти, оставив изменения в черновике?','Перейти'))){history.replaceState(null,'',prev.hash);return}
+ if(prev?.dirty&&!(await uiConfirm('Несохранённый код','В редакторе есть несохранённый код. Перейти, оставив изменения в черновике?','Перейти')))return cancelNavigation(prev)
  const n=++navEpoch
+ prev?.gesture?.cancel()
  stop();clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null;capture(prev)
  restoreReading=!!(lastRead===location.hash||prev?.labOrigin===location.hash||prev?.returnTo?.hash===location.hash||viewsForBack)
  viewsForBack=false
- if(prev&&await remember(prev)===false){history.replaceState(null,'',prev.hash);return}
+ if(prev&&await remember(prev)===false)return cancelNavigation(prev)
  if(navEpoch!==n)return
  let [where,key]=location.hash.slice(1).split('/')
  if((where==='lesson'||where==='demo')&&key==='X.09'){
@@ -600,7 +653,9 @@ async function navigate(){
  const lab=origin?.startsWith('#lesson/')&&unit(origin.split('/')[1])
  const labOrigin=where==='lesson'&&lab?.lab_topics?.includes(key)?origin:null
  const {returnTo,restore}=history.state||{}
- history.replaceState({visited:true,labOrigin,returnTo,restore,movedFrom:history.state?.movedFrom},'',location.href)
+ const {mapChapter,mapScroll}=where==='map'&&history.state||{}
+ history.replaceState({visited:true,labOrigin,returnTo,restore,mapChapter,mapScroll,movedFrom:history.state?.movedFrom},'',location.href)
+ displayedEntry=window.navigation?.currentEntry
  enter(location.hash||'#home')
  document.title='ML Course · Машинное обучение'
  const inLabs=where==='lesson'&&unit(key)?.route==='lab'||where==='chapter'&&key==='P'
@@ -647,7 +702,7 @@ function playLabel(){
 }
 function stop(){clearInterval(play);play=null;playLabel()}
 function disabled(b){busy=b;pythonBusy(b);for(let el of all('#codeActions button,#submit,[data-review],#another,[data-tab],#source'))el.disabled=b;if($('#halt'))$('#halt').disabled=!b}
-function rerender(delay=90){
+function rerender(delay=90,keepView=false){
  const c=current
  if($('#liveBonus')){
    if($('#bonusDone'))$('#bonusDone').hidden=true
@@ -663,7 +718,7 @@ function rerender(delay=90){
        const result=await call('scene',{state:c.state},c,{signal:controller.signal})
        if(sceneAbort===controller)sceneAbort=null
        if(serial!==n||current!==c)return
-       showResult(c,result)
+       showResult(c,result,keepView)
        if($('#liveBonus #tryBonus'))$('#tryBonus').disabled=false
     }catch(e){
        if(sceneAbort===controller)sceneAbort=null
@@ -745,7 +800,21 @@ const givenColumns={
  tree:['k','A слева','B слева','A справа','B справа'],svd:['№','s'],spike:['t','Вход'],
  duplicate_columns:['w₁','w₂'],image_lab:['Вход','Вес']
 }
-function showResult(c,s){
+function drawExperiment(c,s){
+ const view=c.plotView,angle=$('#angle')
+ renderCharts($('#graphic'),s,c.unit.editable,c.unit.id,angle?+angle.value:undefined,++renderSeq,view)
+ const names={main:'График',comparison:'Сравнение',inset:'Вставка'}
+ const directions=['слева','справа','снизу','сверху']
+ const message=view.exits.map(({slot,exits,outside})=>
+   names[slot]+' · за границами '+exits.map(i=>directions[i]).join(', ')+' — '+outside.join(', ')+'.').join(' ')
+ const notice=$('#plotNotice')
+ const description=view.overview?'Обзор всего графика. Параметры опыта не изменились.':message
+ if(notice.textContent!==description)notice.textContent=description
+ $('#plotTools').hidden=!message&&!view.overview
+ $('#plotFit').textContent=view.overview?'Вернуть масштаб':'Показать всё'
+ $('#plotFit').setAttribute('aria-pressed',String(view.overview))
+}
+function showResult(c,s,keepView=false){
  const renderStart=performance.now()
  c.scene=s;c.state=structuredClone(s.state)
  if(c.pinScenes){
@@ -761,10 +830,10 @@ function showResult(c,s){
  const last=s.stepLimit??c.unit.steps
  $('#frameEnd').textContent=last===0?'Измените настройки под графиком.':s.state.t===last?'Последний шаг.':''
  const angle=$('#angle')
- renderCharts($('#graphic'),s,c.unit.editable,c.unit.id,angle?+angle.value:undefined,++renderSeq)
+ if(!c.gesture&&!keepView)c.plotView.overview=false
+ drawExperiment(c,s)
  if(angle)angle.oninput=()=>{$('#graphic .mesh').innerHTML=surface(c.scene,+angle.value)}
  $('#exportPic').hidden=!$('#graphic svg')
- if($('#editRow'))$('#editRow').hidden=!c.unit.editable||!!s.pixelEditor||!!s.pointDragParams
  all('#graphic .ribbon button[data-step]').forEach(el=>el.onclick=()=>move(+el.dataset.step))
  for(const el of all('[data-key]')){
    const k=el.dataset.key,p=s.state.params,engine=c.unit.engine
@@ -859,7 +928,6 @@ function showResult(c,s){
    }))
  }
  if(s.pixelEditor){
-    if($('#editMode'))$('#editMode').hidden=true
     const tables=all('#graphic .matrix table')
     if(tables[0]){
       const t0=tables[0]
@@ -877,25 +945,28 @@ function showResult(c,s){
       })
       t0.onpointerdown=e=>{
         const cell=e.target.closest('td.pixel-brush')
-        if(!cell)return
-        e.preventDefault();stop()
+        if(!cell||c.gesture||e.button!==0||!e.isPrimary)return
         const curVal=Number(cell.textContent.replace(',','.'))||0,paintVal=curVal>0.5?0:1
-        const before=structuredClone(c.state)
+        const painted=new Map()
         const paint=td=>{
-          const id=+td.dataset.pixelId
-          if(Number.isNaN(id))return
-          c.state.edits[id]=[paintVal,0,0]
+          if(painted.has(td))return
+          painted.set(td,[td.textContent,td.style.background])
           td.textContent=num(paintVal)
           td.style.background=paintVal?'#69caa5c8':'#69caa514'
         }
-        paint(cell)
-        t0.setPointerCapture(e.pointerId)
-        t0.onpointermove=ev=>{
+        trackGesture(c,t0,e,ev=>{
           const hit=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('td.pixel-brush')
           if(hit&&t0.contains(hit))paint(hit)
-        }
-        const finish=()=>{t0.onpointermove=null;t0.onpointerup=null;t0.onpointercancel=null;c.undo.push(before);$('#undo').disabled=false;rerender(0)}
-        t0.onpointerup=finish;t0.onpointercancel=finish
+        },()=>{
+          c.undo.push(structuredClone(c.state));$('#undo').disabled=false
+          for(const td of painted.keys())c.state.edits[td.dataset.pixelId]=[paintVal,0,0]
+          rerender(0)
+        },()=>{
+          for(const [td,[label,background]] of painted){
+            td.textContent=label;td.style.background=background
+          }
+        })
+        paint(cell)
       }
     }
     if(tables[1]){
@@ -926,6 +997,54 @@ function showResult(c,s){
  clearTimeout(saveTimer)
  saveTimer=setTimeout(()=>remember(c),600)
  note('render',{unit:c.unit.id,step:s.state.t,ms:Math.round(performance.now()-renderStart),shown:c===current})
+}
+// One pointer owns a gesture. A cancelled event may have no useful coordinates.
+// In particular, never turn (0,0) from pointercancel into a corner of the graph.
+function trackGesture(c,node,event,onMove,onRelease,cleanup){
+ event.preventDefault()
+ stop()
+ const id=event.pointerId,before=structuredClone(c.state)
+ const wrap=node.closest('.plot-wrap')
+ if(wrap){wrap._dragging=true;wrap._hideCrosshair?.()}
+ // In overview a live preview can change the data extent. Hold every panel's
+ // coordinate frame until release, so the pointer stays over the same value.
+ if(c.plotView.overview){
+   c.plotView.frozen=new Map(all('#graphic .plot-wrap').filter(w=>w._plotMeta)
+     .map(w=>[w.dataset.slot,w._plotMeta.bounds.slice(0,4)]))
+ }
+ // Invalidate pending responses from the previous edit before capturing this one.
+ clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null
+ const seq=++serial
+ const controller=new AbortController()
+ const listen=(type,fn)=>window.addEventListener(type,fn,{capture:true,signal:controller.signal})
+ const finish=release=>{
+   controller.abort()
+   c.gesture=null
+   delete c.plotView.frozen
+   if(wrap)wrap._dragging=false
+   if(node.hasPointerCapture(id))node.releasePointerCapture(id)
+   cleanup?.()
+   if(c!==current)return
+   // A tap or cancellation must not swallow a pending slider update.
+   const pending=JSON.stringify(before)!==JSON.stringify(c.scene.state)
+   if(release){
+     onRelease(release)
+     if(seq===serial&&pending)rerender(0)
+   }else if(seq!==serial||pending){
+     c.state=before
+     updateKnobs()
+     rerender(0,true)
+   }
+ }
+ const cancel=()=>finish(null)
+ c.gesture={before,cancel}
+ node.setPointerCapture(id)
+ listen('pointermove',e=>{if(e.pointerId===id)node.isConnected?onMove?.(e):cancel()})
+ listen('pointerup',e=>{if(e.pointerId===id)finish(node.isConnected?e:null)})
+ listen('pointercancel',e=>{if(e.pointerId===id)cancel()})
+ listen('lostpointercapture',e=>{if(e.pointerId===id)cancel()})
+ listen('blur',e=>{if(e.target===window)cancel()})
+ listen('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel()}})
 }
 function attachPlotGestures(c,s){
  const quantize=(k,val)=>{
@@ -960,47 +1079,55 @@ function attachPlotGestures(c,s){
      }
    }
  }
- const mainPlot=$('#graphic svg.edit')
- if(mainPlot){
-   if(s.regression&&$('#editMode').options.length>3)$('#editMode').innerHTML='<option value="move">Двигать точки</option><option value="A">Добавить точку</option><option value="drop">Убрать точку</option>'
-   if(s.clusterMode){
-      const mode=$('#editMode'),choice=mode.value
-      mode.querySelector('[value=swap]').textContent='Сменить эталонную метку'
-      mode.querySelectorAll('[value^="center"]').forEach(el=>el.remove())
-      s.centers.forEach((v,j)=>mode.add(new Option('Задать центр '+(j+1),'center'+j)))
-      mode.value=choice;if(!mode.value)mode.value='move'
-   }
+ const modeSelect=$('#editMode')
+ const canEdit=$('#graphic [data-slot="main"] svg.edit')&&s.points?.length&&s.editableCount!==0&&!s.pointDragParams
+ $('#editRow').hidden=!canEdit&&!s.pixelEditor
+ modeSelect.hidden=!canEdit
+ if(canEdit){
+   const flip=s.dotAction==='flip'
+   const options=[['move',flip?'Сменить метку':'Двигать точки'],['A',s.regression?'Добавить точку':'Добавить A']]
+   if(!s.regression)options.push(['B','Добавить B'])
+   if(!s.regression&&!flip)options.push(['swap',s.clusterMode?'Сменить эталонную метку':'Сменить класс'])
+   options.push(['drop','Убрать точку'])
+   if(s.clusterMode)s.centers.forEach((v,j)=>options.push(['center'+j,'Задать центр '+(j+1)]))
+   const choice=modeSelect.value
+   modeSelect.replaceChildren(...options.map(([key,label])=>new Option(label,key)))
+   if(options.some(([key])=>key===choice))modeSelect.value=choice
  }
  for(const wrap of all('#graphic .plot-wrap')){
    const svgEl=wrap.querySelector('svg.plot'),meta=wrap._plotMeta
    if(!svgEl||!meta)continue
    const sub=meta.sub
    const pos=event=>{
-     const bounds=JSON.parse(svgEl.dataset.bounds)
+     const bounds=meta.bounds
      const u=new DOMPoint(event.clientX,event.clientY).matrixTransform(svgEl.getScreenCTM().inverse())
      return [bounds[0]+(bounds[1]-bounds[0])*Math.max(0,Math.min(1,(u.x-bounds[4])/bounds[5])),bounds[2]+(bounds[3]-bounds[2])*Math.max(0,Math.min(1,(bounds[6]-u.y)/bounds[7]))]
    }
-   const isMainEdit=wrap.dataset.slot==='main'&&svgEl.classList.contains('edit')&&!sub.pointDragParams
+   const isMainEdit=wrap.dataset.slot==='main'&&canEdit
    svgEl.onpointerdown=event=>{
+     if(c.gesture||event.button!==0||!event.isPrimary)return
      const lh=event.target.closest('.line-handle')
      const rh=event.target.closest('.radius-handle')
      const ch=event.target.closest('.cursor-hit,.cursor-grip')
      const fh=event.target.closest('.focus-handle')
      const dot=event.target.closest('.dot')
      const mode=isMainEdit?$('#editMode').value:null
-     const startDrag=(onMove,onUp)=>{
-       stop();wrap._dragging=true;wrap._hideCrosshair?.();svgEl.setPointerCapture(event.pointerId)
-       svgEl.onpointermove=onMove
-       const end=e=>{svgEl.onpointermove=null;svgEl.onpointerup=null;svgEl.onpointercancel=null;wrap._dragging=false;onUp(e)}
-       svgEl.onpointerup=end;svgEl.onpointercancel=end
+     const startDrag=(onMove,onUp,cleanup)=>trackGesture(c,svgEl,event,onMove,onUp,cleanup)
+     const selectPoint=i=>{
+       const spec=sub.dotParam
+       if(!spec)return
+       const map=spec.map??sub.dotMap
+       const idx=map?map[i]:i
+       if(idx!=null)applyGrid(spec.map?spec.param:spec,idx,0)
      }
      if(lh&&sub.lineHandles){
        const hIdx=+lh.dataset.handle,cfg=sub.lineHandles
        const other=hIdx===0?cfg.p2:cfg.p1
        const applyLine=(e,delay)=>{
          const cur=pos(e),q1=hIdx===0?cur:other,q2=hIdx===0?other:cur
-         const u=new DOMPoint(e.clientX,e.clientY).matrixTransform(svgEl.getScreenCTM().inverse())
-         lh.setAttribute('cx',u.x);lh.setAttribute('cy',u.y)
+         // Draw the two handles from the actual quantized line on every preview.
+         // Raw cursor pixels may be outside the chart or outside parameter limits.
+         if(Math.hypot(q2[0]-q1[0],q2[1]-q1[1])<1e-8)return
          if(cfg.kind==='normal_bias'){
            const dx=q2[0]-q1[0],dy=q2[1]-q1[1],len=Math.hypot(dx,dy)||1
            let wx=-dy/len,wy=dx/len
@@ -1027,9 +1154,6 @@ function attachPlotGestures(c,s){
      }
      if(ch&&sub.cursorParam){
        const applyCur=(e,delay)=>{
-         const u=new DOMPoint(e.clientX,e.clientY).matrixTransform(svgEl.getScreenCTM().inverse())
-         const line=svgEl.querySelector('.cursor-line')
-         if(line)line.setAttribute('d',`M${u.x} ${meta.top}V${meta.bottom}`)
          applyGrid(sub.cursorParam,pos(e)[0],delay)
        }
        startDrag(e=>applyCur(e,45),e=>applyCur(e,0));return
@@ -1041,6 +1165,24 @@ function attachPlotGestures(c,s){
          else applyGrid(sub.focusParam,px,delay)
        }
        startDrag(e=>applyFocus(e,45),e=>applyFocus(e,0));return
+     }
+     const editPoint=(id,value,center=false)=>{
+       c.undo.push(structuredClone(c.state));$('#undo').disabled=false
+       if(center)c.state.t=0
+       c.state.edits[id]=value
+       rerender(0)
+     }
+     if(isMainEdit&&(mode==='A'||mode==='B'||mode.startsWith('center'))){
+       const ids=sub.ids||sub.points.map((_,k)=>k)
+       const center=mode.startsWith('center')
+       // 01.05 appends read-only validation points (1000+) after the training set.
+       // Reserve all possible training rows so changing n cannot replace a new point.
+       const limit=ids[sub.editableCount]??Infinity
+       const reserved=limit<Infinity?c.unit.controls.n?.[3]??0:0
+       const used=[...ids,...Object.keys(c.state.edits).map(Number)].filter(i=>i<limit)
+       const id=center?-1-Number(mode.slice(6)):1+Math.max(reserved-1,...used)
+       if(id>=limit)return toast('Добавить точку нельзя. Удалите лишние правки.')
+       return startDrag(null,e=>editPoint(id,[...pos(e),Number(mode==='B')],center))
      }
      if(dot){
        const i=+dot.dataset.point
@@ -1055,67 +1197,42 @@ function attachPlotGestures(c,s){
          startDrag(e=>applyPt(e,45),e=>applyPt(e,0));return
        }
        if(sub.dotAction==='flip'&&(!isMainEdit||mode==='move')){
-         stop()
-         const pt=sub.points[i],ids=sub.ids||sub.points.map((_,k)=>k),id=ids[i]
-         c.undo.push(structuredClone(c.state));$('#undo').disabled=false
-         c.state.edits[id]=[pt[0],pt[1],1-pt[2]];rerender(0);return
+         const pt=sub.points[i]
+         return startDrag(null,()=>editPoint(sub.ids?.[i]??i,[pt[0],pt[1],1-pt[2]]))
        }
        if(isMainEdit){
-         stop()
          let point=sub.points[i]
          if(sub.clusterMode&&point)point=[point[0],point[1],sub.originalLabels[i]]
-         const ids=sub.ids||sub.points.map((_,k)=>k)
-         let id=point&&mode!=='A'&&mode!=='B'?ids[i]:1+Math.max(-1,...ids,...Object.keys(c.state.edits).map(Number))
-         const before=structuredClone(c.state)
-         const apply=value=>{c.state.edits[id]=value;$('#undo').disabled=false;c.undo.push(before);rerender(0)}
-         if(mode.startsWith('center')){id=-1-Number(mode.slice(6));c.state.t=0;return apply([...pos(event),0])}
-         if(mode==='drop'&&point){
-           if(sub.editableCount!=null&&i>=sub.editableCount)return
-           const editableTotal=sub.editableCount??sub.points.length
-           if(editableTotal>2)return apply(null)
+         const id=sub.ids?.[i]??i
+         if(sub.editableCount!=null&&i>=sub.editableCount){
+           if(mode==='move'&&sub.dotParam)startDrag(null,()=>selectPoint(i))
            return
          }
-         if(mode==='swap'&&point)return apply([point[0],point[1],1-point[2]])
-         if(mode==='A'||mode==='B')return apply([...pos(event),Number(mode==='B')])
+         if(mode==='drop'&&point){
+           const editableTotal=sub.editableCount??sub.points.length
+           if(editableTotal>2)startDrag(null,()=>editPoint(id,null))
+           return
+         }
+         if(mode==='swap'&&point)return startDrag(null,()=>editPoint(id,[point[0],point[1],1-point[2]]))
          if(mode==='move'&&point){
-           if(sub.editableCount!=null&&i>=sub.editableCount){
-             if(sub.dotParam){
-               const idx=sub.dotMap?sub.dotMap[i]:i
-               if(idx!=null)applyGrid(sub.dotParam,idx,0)
-             }
-             return
-           }
            const sx=event.clientX,sy=event.clientY;let moved=false
            const circle=document.createElementNS('http://www.w3.org/2000/svg','circle')
            circle.setAttribute('r',7);circle.setAttribute('fill',color(point[2]));circle.style.display='none';svgEl.append(circle)
            startDrag(e=>{
              if(!moved&&Math.hypot(e.clientX-sx,e.clientY-sy)>=4){moved=true;circle.style.display=''}
-             if(moved){let u=new DOMPoint(e.clientX,e.clientY).matrixTransform(svgEl.getScreenCTM().inverse());circle.setAttribute('cx',u.x);circle.setAttribute('cy',u.y)}
-           },e=>{
-             circle.remove()
-             if(!moved&&sub.dotParam){
-               const idx=sub.dotMap?sub.dotMap[i]:i
-               if(idx!=null)applyGrid(sub.dotParam,idx,0)
-               return
+             if(moved){
+               const [x,y]=pos(e)
+               circle.setAttribute('cx',meta.X(x));circle.setAttribute('cy',meta.Y(y))
              }
-             if(moved)apply([...pos(e),point[2]])
-           })
+           },e=>{
+             if(moved)editPoint(id,[...pos(e),point[2]])
+             else selectPoint(i)
+           },()=>circle.remove())
            return
          }
        }else if(sub.dotParam){
-         stop()
-         const idx=sub.dotMap?sub.dotMap[i]:i
-         if(idx!=null)applyGrid(sub.dotParam,idx,0)
-         return
+         return startDrag(null,()=>selectPoint(i))
        }
-     }
-     if(isMainEdit&&(mode==='A'||mode==='B'||mode.startsWith('center'))){
-       stop()
-       const ids=sub.ids||sub.points.map((_,k)=>k)
-       let id=mode.startsWith('center')?-1-Number(mode.slice(6)):1+Math.max(-1,...ids,...Object.keys(c.state.edits).map(Number))
-       if(mode.startsWith('center'))c.state.t=0
-       c.undo.push(structuredClone(c.state));$('#undo').disabled=false
-       c.state.edits[id]=[...pos(event),mode.startsWith('center')?0:Number(mode==='B')];rerender(0);return
      }
      if(sub.clickStart){
        const applyStart=(e,delay)=>{const [px,py]=pos(e);setParam(sub.clickStart[0],px);setParam(sub.clickStart[1],py);updateKnobs();rerender(delay)}
@@ -1137,6 +1254,13 @@ function attachPlotGestures(c,s){
  }
 }
 function controls(c){
+ $('#plotFit').onclick=()=>{
+   if(c.gesture)return
+   stop()
+   c.plotView.overview=!c.plotView.overview
+   drawExperiment(c,c.scene)
+   attachPlotGestures(c,c.scene)
+ }
  const u=c.unit,lockedKeys=locked[u.id]||[],entries=Object.entries(u.controls)
  const unlocked=entries.filter(([k])=>!lockedKeys.includes(k)),lockedEntries=entries.filter(([k])=>lockedKeys.includes(k))
  const primary=unlocked.slice(0,3),secondary=[...unlocked.slice(3),...lockedEntries]
@@ -1217,7 +1341,8 @@ function pins(c){
  const options=c.pins.map((p,i)=>`<option value="${i}">${esc(p.label)}</option>`).join('')
  $('#pinA').innerHTML=options;$('#pinB').innerHTML='<option value="-1">Текущий</option>'+options
  let compareEpoch=0
- const miniPlot=(sc,unitId)=>cartesian(sc,false,isIsometric(unitId))||charts(sc,false,unitId)
+ const iso=isIsometric(c.unit.id)
+ const miniPlot=(sc,view)=>cartesian(sc,false,iso,view)||charts(sc,false,c.unit.id)
  const resolveScene=async(pin,isCurrent)=>{
    if(isCurrent)return c.scene
    if(pin.archived)return null
@@ -1243,7 +1368,8 @@ function pins(c){
    if(shareAxes){
      sbOverlay={...sb,lines:[...sb.lines,...sa.lines.map(l=>({...l,label:`${a.label}: ${l.label}`,dashed:true}))]}
    }
-   $('#pinCharts').innerHTML=`<div class="pinCard"><h4>${esc(a.label)}</h4>${miniPlot(sa,c.unit.id)}</div><div class="pinCard"><h4>${esc(b.label||'Текущий')}${shareAxes?' · с пунктиром первого':''}</h4>${miniPlot(sbOverlay,c.unit.id)}</div>`
+   const shared=shareAxes?snapshotView(sa,sb,iso):undefined
+   $('#pinCharts').innerHTML=`<div class="pinCard"><h4>${esc(a.label)}</h4>${miniPlot(sa,shared)}</div><div class="pinCard"><h4>${esc(b.label||'Текущий')}${shareAxes?' · с пунктиром первого':''}</h4>${miniPlot(sbOverlay,shared)}</div>`
  }
  $('#pinA').onchange=$('#pinB').onchange=compare
  $('#recover').onclick=async()=>{
@@ -1466,6 +1592,7 @@ async function openLesson(key,demo=false,newTry=false){
    const initial=await call('scene',{state:{seed:demo?0:a.seed}},c)
    if(current!==c||location.hash!==expected)return
    c.initial=structuredClone(initial.state)
+   c.plotView=plotView(initial,u.steps)
    c.initialMetrics=structuredClone(initial.metrics)
    c.pinScenes.set(JSON.stringify(initial.state),initial)
    result=Object.keys(a.state).length?await call('scene',{state:a.state},c):initial
@@ -1522,8 +1649,9 @@ async function openLesson(key,demo=false,newTry=false){
  <section class="timeline"><div class="player"><button id="previous" title="Шаг назад" aria-label="Шаг назад">‹</button><button id="play" title="Воспроизвести шаги">▶ Пуск</button><button id="next" title="Шаг вперёд" aria-label="Шаг вперёд">›</button><input id="step" aria-label="Шаг интерактива" type="range" min="0" max="${u.steps}"><small id="stepNumber"></small><select id="speed" aria-label="Скорость"><option value="2400">½×</option><option value="1200" selected>1×</option><option value="600">2×</option></select></div>
  <div class="frame"><strong id="frameTitle"></strong> <span id="frameDetail"></span> <small id="frameEnd"></small></div></section>
  <div class="figure" id="graphic"></div>
+ <div id="plotTools" class="row" hidden><span id="plotNotice" role="status"></span><button type="button" id="plotFit" aria-controls="graphic">Показать всё</button></div>
  ${['optimize','lr_schedule'].includes(u.engine)||result?.surface?`<label class="rotate">Повернуть поверхность<input id="angle" type="range" min="-180" max="180" value="${VIEW_ANGLE}"></label>`:''}
- <div class="row" id="editRow" ${u.editable?'':'hidden'}><select id="editMode" aria-label="Редактирование"><option value="move">Двигать точки</option><option value="A">Добавить A</option><option value="B">Добавить B</option><option value="swap">Сменить класс</option><option value="drop">Убрать точку</option></select><button id="undo" disabled>Отменить правку</button></div>
+ <div class="row" id="editRow" hidden><select id="editMode" aria-label="Редактирование"></select><button id="undo" disabled>Отменить правку</button></div>
  <h3 id="settingsTitle" tabindex="-1">Параметры</h3>
  <div class="knobs" id="knobs"></div><details class="moreKnobs" id="moreKnobs" hidden><summary>Дополнительно <small></small></summary><div class="knobs" id="moreKnobsList"></div></details>
  ${demo?'<h3 class="demoResultTitle">Результаты шага</h3>':''}<div id="formula"></div><div class="metrics" id="metrics"></div><p id="explain" class="muted"></p>
@@ -1965,15 +2093,30 @@ function tasks(c){
     feedback.className='';feedback.textContent=''
     $('#afterCheck').replaceChildren()
  }))
- all('[data-hint]').forEach(x=>x.onclick=async()=>{
-   let i=x.dataset.hint,h=await call('hint',{stage:i})
-   if(current!==c)return
-   x.textContent=['Подсказать действие','Проверить подстановку','Пример на других данных','Все подсказки открыты'][h.level-1]
-   x.disabled=h.level===4
-   const hint=$('#hint'+i)
-   const label=['С чего начать','Действие','Ход вычисления','Пример на других данных'][h.level-1]
-   const content=h.level<3?inline(h.hint):esc(h.hint)
-   hint.insertAdjacentHTML('beforeend',`<div class="note"><strong>${label} · ${h.level} из 4</strong><p style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</p></div>`)
+ all('[data-hint]').forEach(button=>{
+   const i=button.dataset.hint, box=$('#hint'+i)
+   const labels=['С чего начать','Действие','Ход вычисления','Пример на других данных']
+   const actions=['Подсказка','Подсказать действие','Проверить подстановку','Пример на других данных','Все подсказки открыты']
+   let hints=c.revealedHints?.[i]||[]
+   function showHints(){
+     button.textContent=actions[hints.length]
+     button.disabled=hints.length===labels.length
+     box.innerHTML=hints.map((text,j)=>{
+       const content=j<2?inline(text):esc(text)
+       return `<div class="note"><strong>${labels[j]} · ${j+1} из 4</strong><p style="white-space:pre-wrap;overflow-wrap:anywhere">${content}</p></div>`
+     }).join('')
+   }
+   showHints()
+   button.onclick=async()=>{
+     if(button.hasAttribute('aria-busy'))return
+     button.setAttribute('aria-busy','true')
+     try{
+       const response=await call('hint',{stage:i},c)
+       if(current!==c)return
+       hints=response.revealed
+       showHints()
+     }finally{button.removeAttribute('aria-busy')}
+   }
  })
  // Local feedback is formative. Only a full check records progress.
  all('[data-review]').forEach(x=>x.onclick=()=>checkAnswers(Number(x.dataset.review)))
@@ -2052,7 +2195,7 @@ function reportBody(data){
      `<section class="panel"><h3>${esc(p.unit)} · ${esc(p.label)}</h3><p>${date(p.created)} · шаг ${p.state.t} · вариант ${p.state.seed}</p><p>${esc(Object.entries(p.state.params).map(([k,v])=>k+' = '+num(v)).join(', '))}</p>${table(['Показатель','Значение'],Object.entries(p.metrics))}${p.figure?`<div class="shot">${p.figure}</div>`:''}</section>`).join('')}`
  })
  return `<h1>Машинное обучение · отчёт</h1>${who}<p>ML Course ${course.version} · ${new Date().toLocaleDateString('ru-RU')} · основная программа ${n} из ${core().length}</p>${diagnostic}
- <div class="panel"><h2>Прогресс</h2>${table(['Занятие','Тема','Результат'],course.units.filter(i=>i.route==='core'||i.id in data.progress).map(i=>[i.id,i.title,status(data.progress[i.id])]))}</div>
+ <div class="panel reportProgress"><h2>Прогресс</h2>${table(['Занятие','Тема','Результат'],course.units.filter(i=>i.route==='core'||i.id in data.progress).map(i=>[i.id,i.title,status(data.progress[i.id])]))}</div>
  ${attempts}${casesHtml}${pins}`
 }
 const sessionResults=new Map(),caseDrafts=new Map(),caseOrder=new Map()

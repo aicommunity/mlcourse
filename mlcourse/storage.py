@@ -35,6 +35,22 @@ def model_version(key):
     return fingerprint(inspect.getsource(m.calc)+repr((m.steps,m.controls)))[:16]
 
 
+# Tested 0.0.3 snapshots with identical inputs and metrics. Keep compatibility
+# directional and limited to these exact pairs, including the receiving model.
+_SNAPSHOT_COMPATIBILITY = {
+    '01.05': ('956bc721c69dbd25', '0849da87014ddc7b'),  # rank diagnostics
+    '02.04': ('b437b0378600abc5', '9bfd59067d4cb6dc'),  # large windows
+    '04.08': ('c56be1f97cec8f56', '4bc0c3d6d3f79c14'),  # longer prediction grid
+}
+
+
+def _snapshot_current(key, row):
+    if not row['engine'] or key not in UNITS or row['topic'] != topic(key):
+        return False
+    current = model_version(key)
+    return row['engine'] == current or _SNAPSHOT_COMPATIBILITY.get(key) == (row['engine'], current)
+
+
 class Store:
     def __init__(self,home, journal=None):
         self.journal=journal
@@ -322,7 +338,7 @@ class Store:
         with self.db() as db:
             rows=db.execute('SELECT * FROM snapshots WHERE unit=? ORDER BY id DESC',(key,)).fetchall()
         return [dict(dict(r),state=json.loads(r['state']),metrics=json.loads(r['metrics']),
-                     archived=not r['engine'] or key not in UNITS or r['topic']!=topic(key) or r['engine']!=model_version(key)) for r in rows]
+                     archived=not _snapshot_current(key,r)) for r in rows]
 
     def log(self,key,action,duration=0.):
         if key not in UNITS or action not in ('open','run','check','pass','hint','new'):return

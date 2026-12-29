@@ -9,14 +9,21 @@ def _line_handles(w,b,span=2.7):
     if norm<=1e-8:return None
     n=w/norm; d=np.array([-n[1],n[0]])
     mid=-b*w/norm**2
-    lo,hi=-span*1.5,span*1.5
-    for c,u in zip(mid,d):
-        if abs(u)>1e-9:
-            t1,t2=(-span-c)/u,(span-c)/u
+    # Intersect the actual line with the preferred central square, then the
+    # visible plot. A learned separator may miss the central square entirely.
+    for radius in (span,4.):
+        lo,hi=-np.inf,np.inf
+        for c,u in zip(mid,d):
+            if abs(u)<1e-12:
+                if abs(c)>radius:break
+                continue
+            t1,t2=(-radius-c)/u,(radius-c)/u
             lo=max(lo,min(t1,t2));hi=min(hi,max(t1,t2))
-    if lo>=hi:lo,hi=-2.,2.
-    p1=mid+(lo+.1*(hi-lo))*d; p2=mid+(hi-.1*(hi-lo))*d
-    return dict(p1=[float(p1[0]),float(p1[1])],p2=[float(p2[0]),float(p2[1])],kind='normal_bias',params=['angle','bias'],activate={'line':1})
+        else:
+            if hi-lo<.65:continue  # Avoid two overlapping drag targets.
+            p1=mid+(lo+.1*(hi-lo))*d; p2=mid+(hi-.1*(hi-lo))*d
+            return dict(p1=p1.tolist(),p2=p2.tolist(),kind='normal_bias',params=['angle','bias'],activate={'line':1})
+    return None
 
 
 def _svm_core(rng,t,e,C,outlier,line,angle,bias):
@@ -178,7 +185,10 @@ def svr(rng,t,e,epsilon,C,gamma,h):
     x,y=xys.T
     t=t%len(y)
     m=SVR(C=C,epsilon=epsilon,gamma=gamma,tol=1e-8).fit(x[:,None],y)
-    u=np.linspace(-3,3,121)
+    # Keep the original sample grid. Extend both predictions to observations
+    # outside it, including edits in experiments saved by earlier versions.
+    u=np.unique(np.r_[np.linspace(min(-3.,x.min()),-3,61),np.linspace(-3,3,121),
+                      np.linspace(3,max(3.,x.max()),61),x[(x < -3)|(x > 3)]])
     d=((x-u[:,None])/h)**2
     weights=np.exp(-.5*(d-d.min(axis=1,keepdims=True)))
     nw=weights@y/weights.sum(1)

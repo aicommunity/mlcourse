@@ -44,6 +44,12 @@ def draft_roundtrip(p, o):
     p.locator('.labLinks a[href="#lesson/02.02"]').evaluate("a=>a.click()")
     p.click("#dlgOk")
     opened(p, "02.02")
+    # Exercise the actual offline font before navigating away from the formula.
+    assert p.evaluate("""async()=>{
+        const faces=await document.fonts.load('16px KaTeX_Size1')
+        await document.fonts.ready
+        return faces.length>0 && faces.every(f=>f.status==='loaded')
+    }""")
     raw = p.evaluate("JSON.stringify(history.state)")
     assert note not in raw and "visit-specific" not in raw
     reload_visit(p)

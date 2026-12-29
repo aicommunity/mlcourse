@@ -37,6 +37,13 @@ CASES={
 }
 
 
+def _robot_group_splits(X):
+    # Unshuffled GroupKFold uses an unstable sort for equally large groups.
+    # Shuffle whole groups reproducibly, as distinct from shuffling rows.
+    ids=np.unique(X,axis=0,return_inverse=True)[1].reshape(-1)
+    return GroupKFold(5,shuffle=True,random_state=42).split(X,groups=ids)
+
+
 @lru_cache(maxsize=24)
 def estimate(name,kind,split,depth):
     x,y=xy(name)
@@ -50,8 +57,7 @@ def estimate(name,kind,split,depth):
     y=y.to_numpy()
     classes=np.unique(y)
     if name.startswith('robot') and split=='group':
-        ids=np.unique(X,axis=0,return_inverse=True)[1]
-        sets=GroupKFold(5).split(X,y,ids)
+        sets=_robot_group_splits(X)
     elif name.startswith('robot') and split=='time':
         sets=TimeSeriesSplit(5).split(X)
     elif split=='random':
@@ -158,7 +164,7 @@ CASE_QUESTIONS={
                 'Случайное разбиение усредняет больше пяти блоков',
             ],
             'expected':0,
-            'why':'У 5-NN средние доли верных ответов равны 0,98662 при случайном разбиении, 0,98479 по группам и 0,95908 по порядку строк. У дерева глубины 5 первые две оценки равны 1. Группировка исключает совпадения X между частями. Порядок строк проверяет перенос на последующие измерения. Разница оценок сама по себе не доказывает утечку.',
+            'why':'У 5-NN средние доли верных ответов равны 0,98662 при случайном разбиении, 0,98553 по группам и 0,95908 по порядку строк. У дерева глубины 5 первые две оценки равны 1. GroupKFold перемешивает группы одинаковых X с random_state=42 и делит их на пять блоков. Одинаковые X не попадают одновременно в обучение и контроль. Порядок строк проверяет перенос на последующие измерения. Разница оценок сама по себе не доказывает утечку.',
         },
     ],
     'robot4':[
@@ -180,7 +186,7 @@ CASE_QUESTIONS={
                 'Accuracy падает из-за равенства уникальных строк в обучении и контроле',
             ],
             'expected':0,
-            'why':'На одних и тех же случайных стратифицированных блоках QDA получает 0,76027 с двумя датчиками и 0,86437 с четырьмя. Для 5-NN на четырёх датчиках оценка по группам даже немного выше случайной, 0,96573 против 0,96426.',
+            'why':'На одних и тех же случайных стратифицированных блоках QDA получает 0,76027 с двумя датчиками и 0,86437 с четырьмя. Для 5-NN на четырёх датчиках оценка по группам одинаковых X (GroupKFold, shuffle=True, random_state=42) даже немного выше случайной, 0,96590 против 0,96426.',
         },
     ],
     'robot24':[
