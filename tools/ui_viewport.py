@@ -94,6 +94,12 @@ def check(session, probe=False):
             continue
         assert geometry() == work
         equal_units(work)
+        knob('p', 2)
+        assert geometry() == work
+        toggle('Показать всё')
+        assert geometry()[0] < -(10**.5) and geometry()[1] > 10**.5
+        equal_units(geometry())
+        toggle('Вернуть масштаб')
         knob('p', .5)
         assert geometry() == work
         saved = export()
@@ -139,6 +145,13 @@ def check(session, probe=False):
         assert all(abs(q-r)<1e-5 for q,r in zip(image,expected)), (image,expected)
         assert export() == saved
         toggle('Вернуть масштаб')
+        assert geometry() == upper and geometry('comparison') == lower
+        knob('eta', .085)
+        if p.input_value('#step') != '8':
+            change('#step', 8)
+        control = export()
+        assert control['state']['t'] == 8
+        assert control['rows'][-1][-1] < control['rows'][0][-1]
         assert geometry() == upper and geometry('comparison') == lower
         change('#step', 0)
         knob('w0', -1)
