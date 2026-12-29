@@ -10,22 +10,22 @@
 
 Дополнительно можно пройти 4 занятия по Python и NumPy, изучить 19 углублённых тем и выполнить 12 лабораторных работ. Для основного курса пригодятся линейная алгебра, математический анализ и основы теории вероятностей.
 
-## Версия 0.0.3
+## Версия 0.0.4
 
-Исправлены отчёты, проверка малых чисел и формы лабораторных работ. В разделе «Данные» доступен необязательный проект на наборе AI4I. Для преподавателя подготовлены [материалы двух встреч](https://github.com/aicommunity/mlcourse/blob/main/docs/PILOT.md).
+При изменении параметров графика шкалы сохраняются. Если часть графика вышла за границы, нажмите **«Показать всё»**. Кнопка **«Вернуть масштаб»** восстановит исходные оси без потери данных. Исправлены перетаскивание, восстановление подсказок, возврат к выбранной главе и печать отчёта. Программы из редактора и лабораторных работ запускаются и при `PYTHONSAFEPATH=1`.
 
-Если у вас были все 134 зачёта версии 0.0.2, в 0.0.3 сохранятся 127. Заново проверьте 01.09, 02.08, 03.08, 04.05, 11.09, 11.10 и P.02. Изменились условия или критерии оценки. Прежние работы останутся в истории. [Объяснение изменений и порядок обновления](https://github.com/aicommunity/mlcourse/blob/main/docs/RELEASE_003.ru.md)
+При обновлении с 0.0.3 сохраняются все зачёты. Если у вас были все 134 зачёта версии 0.0.2, сохранятся 127. Заново проверьте 01.09, 02.08, 03.08, 04.05, 11.09, 11.10 и P.02. Прежние работы останутся в истории. [Изменения и порядок обновления](https://github.com/aicommunity/mlcourse/blob/main/docs/RELEASE_004.ru.md)
 
 ## Установка и запуск
 
 ### Windows x64
 
-- **[Скачать Offline (112 МиБ)](https://github.com/aicommunity/mlcourse/releases/download/0.0.3/MLCourse-0.0.3-Offline-x64.exe)** — всё необходимое для установки без интернета.
-- **[Скачать Lite (25 МиБ)](https://github.com/aicommunity/mlcourse/releases/download/0.0.3/MLCourse-0.0.3-Lite-x64.exe)** — при установке недостающие пакеты загружаются с PyPI.
+- **[Скачать Offline (112 МиБ)](https://github.com/aicommunity/mlcourse/releases/download/0.0.4/MLCourse-0.0.4-Offline-x64.exe)** — всё необходимое для установки без интернета.
+- **[Скачать Lite (25 МиБ)](https://github.com/aicommunity/mlcourse/releases/download/0.0.4/MLCourse-0.0.4-Lite-x64.exe)** — при установке недостающие пакеты загружаются с PyPI.
 
 Запустите один из установщиков и выберите встроенный Python. В меню «Пуск» откройте **«ML Course — интерактивный курс»**. Для выхода нажмите правой кнопкой на значок ML Course рядом с часами и выберите «Завершить».
 
-[Версия 0.0.3](https://github.com/aicommunity/mlcourse/releases/tag/0.0.3) · [Контрольные суммы SHA-256](https://github.com/aicommunity/mlcourse/releases/download/0.0.3/SHA256SUMS.txt) · [Установка и обновление в Windows](https://github.com/aicommunity/mlcourse/blob/main/installer/README.md)
+[Версия 0.0.4](https://github.com/aicommunity/mlcourse/releases/tag/0.0.4) · [Контрольные суммы SHA-256](https://github.com/aicommunity/mlcourse/releases/download/0.0.4/SHA256SUMS.txt) · [Установка и обновление в Windows](https://github.com/aicommunity/mlcourse/blob/main/installer/README.md)
 
 При обновлении сохраните прежнюю папку данных.
 

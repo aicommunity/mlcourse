@@ -282,23 +282,28 @@ def update_barrier(ctx, url, service):
 
 def historical(browser, home, old):
     # Optional real previous version. The default fixture repeats its persisted wire format.
+    snapshots = False
     if old:
-        subprocess.run([sys.executable, "-B", "-c", """
+        prepared = subprocess.run([sys.executable, "-B", "-c", """
 import pathlib,sys
 from mlcourse import __version__, __file__
 from mlcourse.server import Service
 assert pathlib.Path(__file__).resolve().is_relative_to(pathlib.Path.cwd())
-assert __version__ in ('0.0.1','0.0.2')
-print('Preparing previous release', __version__)
+assert __version__ in ('0.0.1','0.0.2','0.0.3')
+print(__version__)
 s=Service(pathlib.Path(sys.argv[1]))
 try:
     result=s.api('case_check',dict(name='robot2',answers={'q1':'5177','q2':'0'}))
     assert result['passed']
-    assert s.api('case_check',dict(name='robot24',answers={'q1':'0.85','q2':'0'}))['passed']
+    answers={'q1':'0.86','q2':'0','q3':'0.72'} if __version__=='0.0.3' else {'q1':'0.85','q2':'0'}
+    assert s.api('case_check',dict(name='robot24',answers=answers))['passed']
     assert s.api('case_check',dict(name='meter',answers={'q1':'0','q2':'0'}))['passed']
 finally:
     s.jobs.close()
-""", str(home)], cwd=old, check=True)
+""", str(home)], cwd=old, check=True, stdout=subprocess.PIPE, text=True)
+        version = prepared.stdout.strip()
+        snapshots = version == "0.0.3"
+        print("Prepared previous release", version, flush=True)
     with course(browser, home) as (ctx, url, service):
         db = service.store
         if not old:
@@ -322,28 +327,51 @@ finally:
         p.goto(url + "cases/robot2")
         previous = "Проверено в прежней редакции · "
         first = "вариант №1 (исходный порядок)"
-        expect(p.locator("[id^=caseWhy_]")).to_have_text(
-            [previous + "5177 · ✓ Верно", previous + first + " · ✓ Верно"])
-        expect(p.locator("input[name=case_q_q2]:checked")).to_have_count(0)
-        p.select_option("#dataset", "meter")
-        expect(p.locator("#caseWhy_q1")).to_have_text(previous + first + " · ✓ Верно")
-        expect(p.locator(".caseQuiz input:checked")).to_have_count(0)
+        if snapshots:
+            # Identical question snapshots retain the actual selected options.
+            for name, answers in (("robot2", ["5177", "0"]), ("meter", ["0", "0"]),
+                                  ("robot24", ["0.86", "0", "0.72"])):
+                p.select_option("#dataset", name)
+                expect(p.locator("[id^=caseWhy_]")).to_have_text(["✓ Верно"] * len(answers))
+                for question, value in zip(CASE_QUESTIONS[name], answers, strict=True):
+                    key = question["id"]
+                    field = (f"input[name=case_q_{key}]:checked" if question["type"] == "choice"
+                             else f"[data-case-q={key}]")
+                    expect(p.locator(field)).to_have_value(value)
+        else:
+            expect(p.locator("[id^=caseWhy_]")).to_have_text(
+                [previous + "5177 · ✓ Верно", previous + first + " · ✓ Верно"])
+            expect(p.locator("input[name=case_q_q2]:checked")).to_have_count(0)
+            p.select_option("#dataset", "meter")
+            expect(p.locator("#caseWhy_q1")).to_have_text(previous + first + " · ✓ Верно")
+            expect(p.locator(".caseQuiz input:checked")).to_have_count(0)
+            p.select_option("#dataset", "robot24")
+            # A question added since the check must not become a historical failure.
+            expect(p.locator("[id^=caseWhy_]")).to_have_text(
+                [previous + "0.85 · ✓ Верно", previous + first + " · ✓ Верно", "Нет результата"])
+            expect(p.locator("[data-case-q=q1]")).to_have_value("")
         p.select_option("#dataset", "robot4")
         expect(p.locator("[id^=caseWhy_]")).to_have_text(
             [previous + "5406 · ✓ Верно", previous + "HistoricalOption · Ответ не совпал"])
-        p.select_option("#dataset", "robot24")
-        # A question added since the check must not become a historical failure.
-        expect(p.locator("[id^=caseWhy_]")).to_have_text(
-            [previous + "0.85 · ✓ Верно", previous + first + " · ✓ Верно", "Нет результата"])
-        expect(p.locator("[data-case-q=q1]")).to_have_value("")
         p.goto(url + "history")
         p.check("#answersOpt")
         data = json.loads(download(p, "#json"))
         for text in (p.inner_text("#preview"), download(p, "#html")):
-            assert "Прежняя редакция" in text and first in text and "0.85" in text
+            assert "Прежняя редакция" in text
+            if snapshots:
+                assert first not in text and "0.86" in text and "0.72" in text
+            else:
+                assert first in text and "0.85" in text
             assert "HistoricalChoice" in text and "HistoricalOption" in text
-            assert CASE_QUESTIONS["robot2"][1]["options"][0] not in text
-            assert CASE_QUESTIONS["meter"][0]["options"][0] not in text
+            assert (CASE_QUESTIONS["robot2"][1]["options"][0] in text) == snapshots
+            assert (CASE_QUESTIONS["meter"][0]["options"][0] in text) == snapshots
+        if snapshots:
+            for row in data["caseRuns"][-3:]:
+                assert not row["previousEdition"]
+                assert row["params"]["questions"] == [
+                    {k:q[k] for k in ("id", "type", "prompt", "options") if k in q}
+                    for q in CASE_QUESTIONS[row["name"]]
+                ]
         assert "PrivateParam" not in json.dumps(data)
         assert p.inner_text("#preview").count("Нет результата") == 2
         assert p.inner_text("#preview").count("Все верны") == 3
@@ -379,6 +407,6 @@ def check(engine, old=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
-    parser.add_argument("--old", type=Path, help="Optional source tree of release 0.0.1 or 0.0.2")
+    parser.add_argument("--old", type=Path, help="Optional source tree of release 0.0.1, 0.0.2 or 0.0.3")
     args = parser.parse_args()
     check(args.browser, args.old)
