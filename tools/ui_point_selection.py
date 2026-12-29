@@ -1,5 +1,6 @@
 """Exercise point selection, persistence and physical SVM angles in a browser."""
 import argparse
+import json
 import math
 from pathlib import Path
 import tempfile
@@ -20,14 +21,8 @@ def select_point(g, index, step):
     assert int(g.p.locator('#step').input_value()) == step
 
 
-def add_and_select(g, key):
-    g.open(key, demo=False)
+def add_point(g):
     p = g.p
-    if key == '01.04':
-        seq = g.seq()
-        p.locator('[data-key=view]').select_option('3')
-        g.rendered(seq)
-        select_point(g, 7, 7)
     n = g.main.locator('.dot').count()
     seq = g.seq()
     p.locator('#editMode').select_option('A')
@@ -48,6 +43,55 @@ def add_and_select(g, key):
     g.rendered(seq)
     p.locator('#editMode').select_option('move')
     assert g.main.locator('.dot').count() == n + 1
+    return n
+
+
+def switch_sample(g, key, knob, option, size):
+    g.open(key)
+    add_point(g)
+    edit, = g.state()['edits'].keys()
+    assert int(edit) >= size
+    seq = g.seq()
+    control = g.p.locator(f'[data-key={knob}]')
+    if not control.is_visible():
+        g.p.click('#moreKnobs > summary')
+    control.select_option(str(option))
+    g.rendered(seq)
+    ids = g.main.evaluate('w=>w._plotMeta.sub.ids')
+    assert ids == [*range(size), int(edit)], (key, ids)
+    print(key, 'all original IDs preserved on a larger sample', flush=True)
+
+
+def reduced_sample(g):
+    def apply_state(unit, params, edits):
+        state = dict(params=params, edits=edits, t=99)
+        seq = g.seq()
+        payload = json.dumps(dict(unit=unit, state=state)).encode()
+        g.p.set_input_files('#importFile', dict(name='earlier.json', mimeType='application/json', buffer=payload))
+        g.rendered(seq)
+
+    g.open('01.04')
+    for mode, label in [(3, 'Объект 8'), (0, 'Точка 6')]:
+        apply_state('01.04', dict(view=mode), {'0': None})
+        assert label in g.p.inner_text('#frameDetail')
+    g.open('02.04')
+    for n in (2, 3, 4):
+        apply_state('02.04', dict(adapt=1), {str(i): None for i in range(n, 18)})
+        label = f'До {n}-го соседа'
+        assert g.p.locator('[data-key=adapt] option[value="1"]').text_content() == label
+        assert label.lower() in g.p.text_content('#explain')
+    print('Labels match retained point IDs and the actual neighbor rank', flush=True)
+
+
+def add_and_select(g, key):
+    g.open(key, demo=False)
+    p = g.p
+    if key == '01.04':
+        seq = g.seq()
+        p.locator('[data-key=view]').select_option('3')
+        g.rendered(seq)
+        select_point(g, 7, 7)
+    n = add_point(g)
     assert int(p.locator('#step').get_attribute('max')) == n
     index = g.main.evaluate("""w=>{
         const s=w._plotMeta.sub
@@ -119,6 +163,10 @@ def check(engine):
                 add_and_select(g, key)
             for key in ('04.01', '04.03', 'X.05'):
                 check_angle(g, key)
+            switch_sample(g, '01.04', 'view', 3, 8)
+            switch_sample(g, '02.02', 'data', 1, 120)
+            switch_sample(g, '02.04', 'data', 2, 120)
+            reduced_sample(g)
             assert not errors, errors
             print(engine, browser.version, 'OK', flush=True)
             browser.close()

@@ -42,6 +42,39 @@ def test_classification_last_point_and_switch_back():
         assert state['t'] == m.evaluate(state)['stepLimit'] == expected
 
 
+@pytest.mark.parametrize('view,letter,last', [(0, 'r', 6), (3, 'M', 8)])
+def test_error_formula_uses_point_id_after_deletion(view, letter, last):
+    m = model('01.04')
+    state = dict(m.create({'view': view}), edits={'0': None}, t=99)
+    scene = m.evaluate(state)
+    assert scene['active'] == last - 2
+    assert scene['ids'][scene['active']] + 1 == last
+    assert scene['formula'].startswith(f'{letter}_{{{last}}}')
+
+
+@pytest.mark.parametrize('n', [2, 3, 4, 5])
+def test_parzen_window_uses_available_neighbor_rank(n):
+    m = model('02.04')
+    edits = {str(i): [i+1, 0, i % 2] if i < n else None for i in range(18)}
+    scene = m.evaluate(dict(m.create({'adapt': 1}), edits=edits))
+    rank = min(4, n)
+    assert scene['windowRank'] == rank
+    assert scene['rows'][rank-1][2] == 1
+    assert rf'\rho_{{({rank})}}={rank}' in scene['formula']
+    assert f'до {rank}-го соседа' in scene['summary']
+    fixed = m.evaluate(dict(m.create({'adapt': 0}), edits=edits))
+    assert fixed['windowRank'] == rank and r'\rho' not in fixed['formula']
+
+
+def test_parzen_window_explains_minimum_radius_when_neighbors_coincide():
+    m = model('02.04')
+    edits = {str(i): [0., 0., i % 2] for i in range(18)}
+    scene = m.evaluate(dict(m.create({'adapt': 1}), edits=edits))
+    assert r'\max(\rho_{(4)},10^{-9})=10^{-9}' in scene['formula']
+    assert 'ограничиваем снизу' in scene['summary']
+    assert all(row[2] == 0 for row in scene['rows'])
+
+
 @pytest.mark.parametrize('data', [0, 1, 2])
 def test_parzen_alternative_data_and_extended_table(data):
     m = model('02.04')
@@ -63,3 +96,25 @@ def test_point_edits_do_not_expand_iteration_or_degree_selectors():
         m = model(key)
         state = {'edits': {'100': [1, 1, 0]}, 't': 10**6}
         assert m.restore(state)['t'] == m.evaluate(state)['state']['t'] == m.steps
+
+
+@pytest.mark.parametrize("unit,params", [
+    ("01.04", {"view": 3}), ("02.02", {"data": 1}), ("02.04", {"data": 2}),
+])
+def test_added_point_does_not_replace_an_observation_on_larger_sample(unit, params):
+    m = model(unit)
+    target = m.evaluate(m.create(params))
+    added = m.evaluate(m.create())["reservedIds"]
+    assert added > max(target["ids"])
+    larger = m.evaluate(dict(target["state"], edits={str(added): [.25, -.25, 0]}))
+    assert larger["ids"] == [*target["ids"], added]
+    assert larger["points"][:-1] == target["points"]
+
+
+def test_all_thirty_neighbors_can_vote_on_the_large_sample():
+    m = model("02.02")
+    scene = m.evaluate(dict(m.create({"data": 1, "k": 30}), t=99))
+    assert scene["state"]["t"] == scene["stepLimit"] == len(scene["links"]) == 30
+    votes = scene["metrics"]
+    assert votes["Открыто A"] + votes["Открыто B"] == 30
+    assert votes["Открыто A"] - votes["Открыто B"] == votes["Перевес A"]

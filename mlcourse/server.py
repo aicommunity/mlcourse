@@ -350,13 +350,13 @@ class Service:
                 practice=db.prep_open(a) if preparation else None
                 if practice:practice['example']=code(key,a['seed'])
                 src=db.source(a)
-                cp=a.get('code_pass') or {}
-                code_passed=bool(key in problems.CODE and cp.get('status')=='ok' and cp.get('hash')==src['hash'])
+                code_passed=key in problems.CODE and db.confirmed_check(a,src['hash'])
+                recheck=key in labs.LABS and a['phase']==2 and not db.confirmed_check(a,src['hash'])
                 unit=lesson(key,a['seed'])
                 revealed={str(i):_number_hints(key,a['seed'],i,a['hints'][str(i)])
                           for i in range(len(unit['tasks'])) if str(i) in a['hints']}
                 return dict(unit=unit,attempt=a,pins=db.pins(key),source=src,prep=practice,revealedHints=revealed,
-                            stateVersion=state_version(a['state']),
+                            stateVersion=state_version(a['state']),labNeedsCheck=recheck,
                             previousEditions=db.previous_editions(key),runTimeLimit=runs.TIME_LIMIT,
                             progress=db.progress(),codePassed=code_passed,journalVariant=self.journal.variant(key,a),**db.draft(a))
             if b.get('aid')!=a['id']:
@@ -478,8 +478,7 @@ class Service:
                 return res
             if op=='reflection' and key in labs.LABS:
                 passed=a.get('code_pass') or {}
-                if (a['phase']<2 or passed.get('status')!='ok' or
-                        passed.get('hash')!=db.source(a)['hash'] or b.get('dirty')):
+                if a['phase']<2 or b.get('dirty') or not db.confirmed_check(a,db.source(a)['hash']):
                     raise ValueError('Сначала проверьте функцию solve кнопкой «Проверить функцию».')
                 note=str(b.get('note','')).strip()
                 if len(note)<50:
@@ -504,23 +503,29 @@ class Service:
                 if key not in problems.BANK or type(index) not in (str,int) or str(index) not in ('0','1','2'):
                     raise ValueError('Неизвестное числовое задание.')
                 i=int(index)
-                levels=a['hints']
-                k=str(i)
-                previous=levels.get(k,0)
-                previous=min(4,max(previous,0)) if type(previous) is int else 0
-                # The button names the next level seen in this tab. A retry or stale
-                # button reads the existing prefix without unlocking a further hint.
-                requested=b.get('level',min(previous+1,4))
-                if type(requested) is not int or not 1<=requested<=min(previous+1,4):
-                    raise ValueError('Недопустимый уровень подсказки.')
-                level=max(previous,requested)
-                hints=_number_hints(key,a['seed'],i,level)
-                if level==previous:
-                    return dict(hint=hints[-1],level=level,revealed=hints)
-                levels[k]=level
-                db.update(a,hints=levels)
+                # Another service can update the same profile between the
+                # initial attempt check and this read-modify-write operation.
+                # StateLock is reentrant. Release it before writing the journal.
+                with db.lock:
+                    fresh=db.attempt(key,create=False,previous=a['id'],profile=b.get('profileId'))
+                    if fresh['seed']!=a['seed']:
+                        raise AttemptChanged('Попытка изменилась. Откройте занятие заново.')
+                    levels=fresh['hints']
+                    k=str(i)
+                    previous=levels.get(k,0)
+                    previous=min(4,max(previous,0)) if type(previous) is int else 0
+                    # A retry returns the already revealed prefix.
+                    requested=b.get('level',min(previous+1,4))
+                    if type(requested) is not int or not 1<=requested<=min(previous+1,4):
+                        raise ValueError('Недопустимый уровень подсказки.')
+                    level=max(previous,requested)
+                    hints=_number_hints(key,fresh['seed'],i,level)
+                    if level==previous:
+                        return dict(hint=hints[-1],level=level,revealed=hints)
+                    levels[k]=level
+                    db.update(fresh,hints=levels)
                 db.log(key,'hint')
-                self.journal.learning('help',key,a,item=f'number{i}',skill='calculation',level=levels[k])
+                self.journal.learning('help',key,fresh,item=f'number{i}',skill='calculation',level=level)
                 return dict(hint=hints[-1],level=level,revealed=hints)
             if op=='review' and key not in problems.BANK and choices.BANK.get(key):
                 raw_picked=b.get('choices') if isinstance(b.get('choices'),dict) else (b.get('answers') if isinstance(b.get('answers'),dict) else {})
@@ -541,12 +546,12 @@ class Service:
                     if i==2 and q['codeRequired']:
                         run=self.jobs.items.get(b.get('job'),{})
                         if run:
-                            ok=(run.get('status')=='ok' and run.get('attempt')==a['id'] and
+                            ok=(run.get('status')=='ok' and run.get('checkCompleted') is True and run.get('attempt')==a['id'] and
                                 run['source']==src_info['text'] and
                                 problems.matches((run['output'].strip().splitlines() or [''])[-1],expected,q['answerSpec']))
                         else:
                             cp=a.get('code_pass') or {}
-                            ok=(cp.get('status')=='ok' and cp.get('hash')==src_info['hash'] and
+                            ok=(db.confirmed_check(a,src_info['hash']) and
                                 (not b.get('job') or cp.get('job')==b.get('job')) and
                                 problems.matches(cp.get('output',''),expected,q['answerSpec']))
                     if q['codeRequired'] and b.get('dirty'):ok=False

@@ -240,7 +240,7 @@ def errors(rng,t,e,view,slope,b,noise):
         k=min(t,len(x)-1)
         grid=np.linspace(-3,3,61)
         return scene('Отступ объекта','Модель выдаёт оценку s(x)=wx+b, класс — её знак. Отступ M=y·s(x): знак говорит, верен ли ответ, модуль — насколько он уверен. Пороговая потеря считает только ошибки, гладкая логистическая наказывает и малый положительный отступ.',
-            rf'M_{{{k+1}}}=y\,s(x)={y[k]:+d}\cdot({s[k]:.2f})={m[k]:.2f}',
+            rf'M_{{{ids[k]+1}}}=y\,s(x)={y[k]:+d}\cdot({s[k]:.2f})={m[k]:.2f}',
             {'Ошибок [M<0]':int(np.sum(m<0)),'Средняя логистическая потеря':np.mean(log),'Отступ выбранного':m[k]},
             ['x','y','s(x)','M','[M<0]','ln(1+e⁻ᴹ)'],zip(x,y,s,m,(m<0).astype(int),log),active=k,ids=ids,dotParam='__t__',stepLimit=len(x)-1,
             points=np.c_[x,y,y01],classNames=['−1','+1'],
@@ -258,7 +258,7 @@ def errors(rng,t,e,view,slope,b,noise):
     xlo,xhi=min(-.2,float(x.min())),max(5.2,float(x.max()))
     grid=np.linspace(xlo,xhi,2)
     return scene('Цена отклонения','Кольцо отмечает выбранное измерение. Перетащите любую точку, чтобы создать выброс, или двигайте концы прямой вручную, сравнивая MAE и MSE.',
-        rf'r_{{{k+1}}}\approx {y[k]:.4f}-({fit[k]:.2f})\approx {r[k]:.4f}',
+        rf'r_{{{ids[k]+1}}}\approx {y[k]:.4f}-({fit[k]:.2f})\approx {r[k]:.4f}',
         {'MAE':np.mean(abs(r)),'MSE':np.mean(r**2),'Остаток':r[k],'Доля суммы квадратов':r[k]**2/(r@r) if r@r else None},
         ['x','y','Прогноз','|r|','r²'],zip(x,y,fit,abs(r),r*r),ids=ids,regression=True,dotParam='__t__',stepLimit=len(x)-1,
         points=np.c_[x,y,np.zeros(len(x))],links=[[[x[j],y[j]],[x[j],fit[j]]] for j in range(len(x))],

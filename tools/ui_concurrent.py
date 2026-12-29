@@ -126,6 +126,26 @@ def experiments(a, b, origin, db):
     print("02.04 idle tab, stale edit, download, restore and resave OK", flush=True)
 
 
+def legacy_lab(page, origin, db):
+    key = "P.02"
+    attempt = db.attempt(key)
+    previous = dict(status="ok", job="legacy", hash=db.source(attempt)["hash"], output="")
+    db.update(attempt, phase=2, code_pass=previous)
+    goto(page, origin, key)
+    page.click("[data-tab=tasks]")
+    expect(page.locator("#labStatus")).to_contain_text("нет подтверждённой проверки")
+    page.click("#labSubmit")
+    expect(page.locator("#labOutcome")).to_contain_text("Сначала пройдите проверку функции")
+    assert db.attempt(key)["phase"] == 2
+    db.update(attempt, phase=3, accepted_job=previous["job"])
+    page.reload()
+    opened(page, key)
+    page.click("[data-tab=tasks]")
+    expect(page.locator("#labStatus")).to_contain_text("отчёт сохранён")
+    assert db.attempt(key)["phase"] == 3
+    print("P.02 unconfirmed old check and accepted work displayed separately", flush=True)
+
+
 def check(browser):
     with visit(browser) as (home, origin, db, errors):
         ctx = home.context.browser.new_context()
@@ -143,6 +163,7 @@ def check(browser):
             assert failures == ["remember", "draft"], failures
             failures.clear()
             experiments(a, b, origin, db)
+            legacy_lab(a, origin, db)
             assert not failures, failures
             assert not errors, errors
         finally:

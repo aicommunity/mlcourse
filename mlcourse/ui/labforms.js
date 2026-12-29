@@ -18,7 +18,7 @@ export function summaryBlock(summary,form){
  return rows.length?'<p class="compact">'+(summary._version?'Сведения об эксперименте со слов студента':'Сводка прежней версии')+'</p>'+table(['Поле отчёта','Значение'],rows):''
 }
 
-export function labForm(form,attempt){
+export function labForm(form,attempt,needsCheck=false){
  const summary=attempt.answers?.summary||{}
  const fields=form.fields.map(f=>{
    const id='lab-'+f.key
@@ -32,7 +32,9 @@ export function labForm(form,attempt){
       <small id="${id}-error" role="status"></small></label>`
  }).join('')
  return `<section class="labReport" id="labReportSection"><h3>Отчёт по лабораторной</h3>
- <p id="labStatus" class="feedback">${attempt.phase>=3?'✓ Функция проверена и отчёт сохранён.':attempt.phase>=2?'✓ Функция проверена. Заполните результаты и выводы.':'Сначала проверьте функцию кнопкой «Проверить функцию».'}</p>
+ <p id="labStatus" class="feedback">${attempt.phase>=3?'✓ Функция проверена и отчёт сохранён.':
+   needsCheck?'Для текущей программы нет подтверждённой проверки. Нажмите «Проверить функцию».':
+   attempt.phase>=2?'✓ Функция проверена. Заполните результаты и выводы.':'Сначала проверьте функцию кнопкой «Проверить функцию».'}</p>
  <p class="compact">Проверка функции относится к контрольным примерам. Введите результаты своего эксперимента. Курс проверит заполнение и согласованность полей. Черновик можно сохранить в любой момент.</p>
  ${!summary._version?summaryBlock(summary,form):''}
  <div class="labMetricsGrid" data-version="${form.version}">${fields}</div>

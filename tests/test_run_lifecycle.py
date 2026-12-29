@@ -1,9 +1,10 @@
 """Job lifecycle, file revision and completion of the student's checker."""
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from mlcourse import runs, submission
+from mlcourse import choices, problems, runs, submission
 from mlcourse.server import Service
 from tools.lab_examples import valid_summary
 
@@ -72,6 +73,76 @@ def test_unchecked_program_can_exit_normally(service):
     result = finish(service, service.api('run', dict(args, hash=saved['hash'], checking=False)))
     assert result['status'] == 'ok' and not result.get('passed')
     assert not service.store.attempt('P.02')['code_pass']
+
+
+@pytest.mark.parametrize('unit', ['P.02', '01.02'])
+@pytest.mark.parametrize('legacy', ['interrupted', 'complete', 'already_accepted'])
+def test_legacy_exit_code_alone_is_not_new_credit(service, unit, legacy):
+    """0.0.3 stored the last line in code_pass, and the full output in executions."""
+    args, src = opened(service, unit)
+    a = service.store.attempt(unit)
+    lab = unit == 'P.02'
+    number = '' if lab else str(float(problems.problem(unit, a['seed'], 2)[1]))
+    if legacy == 'complete':
+        if lab:
+            from test_learning import BODIES
+            text = src['text'].replace('return None', BODIES[1])
+            output = 'Проверены новые примеры и форма результата.\n'
+        else:
+            expr = problems.BANK[unit][1][2][1]
+            text = src['text'].replace('result = None', 'result = '+expr)
+            output = 'Проверены четыре набора. Ответ для вашего варианта\n'+number+'\n'
+    else:
+        # A lesson may print the right number without finishing its four checks.
+        text = ('' if lab else f'print({number})\n')+'raise SystemExit(0)\n'
+        output = number
+    saved = service.api('save', dict(args, hash=src['hash'], text=text))
+    job = dict(id='legacy', source=text, checking=True)
+    service.store.start_run(job, a, 'old checker')
+    with service.store.db() as db:
+        result = json.dumps(dict(id=job['id'], status='ok', output=output))
+        db.execute("UPDATE executions SET result=?, status='ok' WHERE job=?", (result, job['id']))
+    accepted = legacy == 'already_accepted'
+    passed = dict(job=job['id'], status='ok', hash=saved['hash'],
+                  output=(output.strip().splitlines() or [''])[-1])
+    service.store.update(a, code_pass=passed, phase=3 if accepted else 2,
+                         accepted_job=job['id'] if accepted else '')
+    if legacy == 'interrupted':
+        retry = service.api('run', dict(args, hash=saved['hash'], checking=True))
+        assert finish(service, retry)['status'] == 'error'
+    reopened = service.api('open', dict(unit=unit))
+    confirmed = legacy != 'interrupted'
+    if lab:
+        assert reopened['labNeedsCheck'] == (not confirmed)
+        assert reopened['attempt']['phase'] == service.store.attempt(unit)['phase'] == (3 if accepted else 2)
+        body = dict(args, summary=valid_summary(unit), note='Тест отчёта. ' * 6)
+        if confirmed:
+            assert service.api('reflection', body)['phase'] == 3
+        else:
+            with pytest.raises(ValueError, match='Сначала проверьте функцию'):
+                service.api('reflection', body)
+    else:
+        assert reopened['codePassed'] == confirmed
+        answers = {str(i): str(problems.problem(unit, a['seed'], i)[1]) for i in range(3)}
+        result = service.api('check', dict(args, answers=answers, choices=choices.correct(unit, a['seed'])))
+        assert result['verdict'][2] == confirmed
+    stored = service.store.attempt(unit)
+    assert (stored['phase'] == 3) == confirmed
+    assert stored['accepted_job'] == (job['id'] if confirmed else '')
+
+
+@pytest.mark.parametrize('unit', ['P.02', '01.02'])
+def test_new_completion_is_recorded_in_both_results(service, unit):
+    args, src = opened(service, unit)
+    if unit == 'P.02':
+        from test_learning import BODIES
+        text = src['text'].replace('return None', BODIES[1])
+    else:
+        text = src['text'].replace('result = None', 'result = '+problems.BANK[unit][1][2][1])
+    saved = service.api('save', dict(args, hash=src['hash'], text=text))
+    result = finish(service, service.api('run', dict(args, hash=saved['hash'], checking=True)))
+    assert result['status'] == 'ok' and result['checkCompleted'] is True
+    assert service.store.attempt(unit)['code_pass']['checkCompleted'] is True
 
 
 def test_student_files_and_output_do_not_signal_checker_completion(service):

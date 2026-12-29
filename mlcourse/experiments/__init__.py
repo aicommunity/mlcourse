@@ -76,6 +76,9 @@ class Experiment:
         return dict(seed=int(seed)%2**31, t=t, params=v, edits={})
 
     def _step_limit(self, state):
+        if self.unit == '02.02':
+            # t is a count here. k can exceed the old 12-step timeline.
+            return state['params']['k']
         if self.unit not in POINT_STEPS:
             return self.steps
         n = self.steps + 1
@@ -133,6 +136,13 @@ class Experiment:
         s = self.restore(state)
         rng = np.random.default_rng(s['seed'])
         model = self.calc(rng,s['t'],s['edits'],**s['params'])
+        # Added points survive switching sample sets. Keep their IDs distinct
+        # from every original observation, including the currently hidden ones.
+        if self.unit in ('02.02', '02.04'):
+            from .neighbors import blobs
+            model['reservedIds'] = len(blobs())
+        elif self.unit == '01.04':
+            model['reservedIds'] = 8
         if self.unit=='03.13' and s['params'].get('view')==2:
             model['axes']=('Номер строки','Ответ y')
         elif 'axes' in model:

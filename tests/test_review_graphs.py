@@ -19,9 +19,11 @@ def test_offline_formula_fonts():
 
 
 @pytest.mark.parametrize("key,previous", [
+    ('01.04', '90e834cae9340276'),
     ('01.05', '956bc721c69dbd25'),
     ('01.05', '0849da87014ddc7b'),
     ('02.04', 'b437b0378600abc5'),
+    ('02.04', '9bfd59067d4cb6dc'),
     ('04.01', 'b941ad330b3e3134'),
     ('04.08', 'c56be1f97cec8f56'),
 ])

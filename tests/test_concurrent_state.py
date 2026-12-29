@@ -1,5 +1,7 @@
 """One profile may be open in more than one Learn tab."""
+from concurrent.futures import ThreadPoolExecutor
 import json
+from threading import Barrier
 
 import pytest
 
@@ -76,6 +78,62 @@ def test_repeated_hint_request_never_advances_or_records_extra_help(service):
     records = list(map(json.loads, service.journal.export().splitlines()))
     assert [r["level"] for r in records if r.get("kind") == "help"] == [1, 2, 3, 4]
     assert sum(r.get("action") == "hint" for r in records) == 4
+
+
+def after_first_read(monkeypatch, service, callback):
+    """Interleave two requests after their initial attempt validation."""
+    original = service.store.attempt
+
+    def once(*args, **kwargs):
+        record = original(*args, **kwargs)
+        monkeypatch.setattr(service.store, "attempt", original)
+        callback()
+        return record
+
+    monkeypatch.setattr(service.store, "attempt", once)
+
+
+@pytest.mark.parametrize("stages", [(0, 0), (0, 1)])
+def test_two_services_share_hint_levels(service, tmp_path, monkeypatch, stages):
+    service.journal.configure("full")
+    args = opened(service)
+    other = Service(tmp_path)
+    try:
+        # Both services have read the same old dictionary. The writer must
+        # refresh it under the profile lock, including for a duplicate click.
+        barrier = Barrier(2, timeout=10)
+        for srv in (service, other):
+            after_first_read(monkeypatch, srv, barrier.wait)
+        with ThreadPoolExecutor(2) as pool:
+            requests = [pool.submit(srv.api, "hint", dict(args, stage=stage, level=1))
+                        for srv, stage in zip((service, other), stages)]
+            assert [job.result(timeout=15)["level"] for job in requests] == [1, 1]
+        assert service.store.attempt("01.09")["hints"] == {str(i): 1 for i in stages}
+        records = list(map(json.loads, service.journal.export().splitlines()))
+        assert sum(r.get("kind") == "help" for r in records) == len(set(stages))
+        assert sum(r.get("action") == "hint" for r in records) == len(set(stages))
+    finally:
+        other.jobs.close()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_hint_rechecks_attempt_before_writing(service, tmp_path, monkeypatch, reset):
+    args = opened(service)
+    other = Service(tmp_path)
+    try:
+        def replace():
+            if reset:
+                other.api("reset", {"confirm": "СБРОС"})
+                assert opened(other)["aid"] == args["aid"]
+            else:
+                other.api("new", args)
+
+        after_first_read(monkeypatch, service, replace)
+        with pytest.raises(AttemptChanged):
+            service.api("hint", dict(args, stage=0, level=1))
+        assert other.store.attempt("01.09", create=False)["hints"] == {}
+    finally:
+        other.jobs.close()
 
 
 def test_unmodified_tab_and_stale_edits_preserve_latest_experiment(service):

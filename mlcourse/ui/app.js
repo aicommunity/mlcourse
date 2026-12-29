@@ -885,6 +885,7 @@ function showResult(c,s,keepView=false){
  all('#graphic .ribbon button[data-step]').forEach(el=>el.onclick=()=>move(+el.dataset.step))
  for(const el of all('[data-key]')){
    const k=el.dataset.key,p=s.state.params,engine=c.unit.engine
+   if(k==='adapt'&&s.windowRank)el.options[1].textContent='До '+s.windowRank+'-го соседа'
    const hidden=(engine==='bandwidth'&&k==='k'&&!p.adapt)||
        (engine==='expert'&&s.state.t>0&&['a','b'].includes(k))||locked[c.unit.id]?.includes(k)||
        (engine==='generalize'&&p.task===1&&['n','noise','truth','sample','final'].includes(k))||
@@ -1226,7 +1227,7 @@ function attachPlotGestures(c,s){
        // 01.05 appends read-only validation points (1000+) after the training set.
        // Reserve all possible training rows so changing n cannot replace a new point.
        const limit=ids[sub.editableCount]??Infinity
-       const reserved=limit<Infinity?c.unit.controls.n?.[3]??0:0
+       const reserved=sub.reservedIds??(limit<Infinity?c.unit.controls.n?.[3]??0:0)
        const used=[...ids,...Object.keys(c.state.edits).map(Number)].filter(i=>i<limit)
        const id=center?-1-Number(mode.slice(6)):1+Math.max(reserved-1,...used)
        if(id>=limit)return toast('Добавить точку нельзя. Удалите лишние правки.')
@@ -1939,6 +1940,7 @@ function editor(c){
        plotsEl.hidden=false
      }
      if(j.passed){
+       c.labNeedsCheck=false
        c.attempt.phase=Math.max(c.attempt.phase||0,j.phase||2)
        progress(c,(await api('course')).progress)
        if($('#labStatus'))$('#labStatus').textContent=c.attempt.phase>=3?'✓ Функция проверена и отчёт сохранён. Лабораторная работа освоена.':'✓ Функция прошла проверку. Заполните сводку и наблюдения (от 50 знаков) для завершения.'
@@ -1991,7 +1993,7 @@ function tasks(c){
  })
  const u=c.unit,a=c.attempt,{list,at,to}=itinerary(c),next=list[at+1]
  const required=u.tasks.find(q=>q.codeRequired)
- const labReportHtml=u.lab?labForm(course.labForms[u.id],a):''
+ const labReportHtml=u.lab?labForm(course.labForms[u.id],a,c.labNeedsCheck):''
  const notes=u.lab?labReportHtml:`<section class="notes"><h3>Наблюдения</h3><p>Опишите, что вы изменили, как поменялся результат и почему. Текст сохраняется на этом компьютере и входит в отчёт.</p><textarea maxlength="6000" id="note" rows="7" aria-label="Наблюдения"></textarea>
  ${u.route==='extra'&&!c.prep?'<div class="row"><button class="primary" id="reflect">Завершить занятие</button></div><p id="reflectOutcome" role="status"></p>':'<button id="writeNote">Сохранить наблюдения</button>'}</section>`
  const warmup=required?`<section class="warmup"><h3>Попробуйте посчитать самостоятельно</h3>
@@ -2077,7 +2079,7 @@ function tasks(c){
      const summary=readLabSummary()
      const form=course.labForms[u.id]
      const outcome=$('#labOutcome')
-     if((c.attempt.phase||0)<2){
+     if((c.attempt.phase||0)<2||c.labNeedsCheck){
        outcome.className='feedback bad';outcome.textContent='Сначала пройдите проверку функции кнопкой «Проверить функцию».'
        return toast('Сначала проверьте функцию.')
      }

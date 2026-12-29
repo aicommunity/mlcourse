@@ -47,9 +47,11 @@ def model_version(key):
 # Tested 0.0.3 / pre-release 0.0.4 state formats. Keep compatibility directional
 # and preserve the original numbers even if a corrected model recalculates them.
 _SNAPSHOT_COMPATIBILITY = {
+    ('01.04', '90e834cae9340276', '2275f76f911a330a'),  # point labels after deletion
     ('01.05', '956bc721c69dbd25', '0918d07c66a78026'),  # 0.0.3
     ('01.05', '0849da87014ddc7b', '0918d07c66a78026'),  # collapsed polynomial domain
-    ('02.04', 'b437b0378600abc5', '9bfd59067d4cb6dc'),  # large windows
+    ('02.04', 'b437b0378600abc5', 'fcb3b76032fc29e4'),  # 0.0.3
+    ('02.04', '9bfd59067d4cb6dc', 'fcb3b76032fc29e4'),  # adaptive neighbor rank
     ('04.01', 'b941ad330b3e3134', '91a3f71fde56f897'),  # geometric margin added
     ('04.08', 'c56be1f97cec8f56', '4bc0c3d6d3f79c14'),  # longer prediction grid
 }
@@ -230,6 +232,26 @@ class Store:
                 if check:
                     db.execute('UPDATE prep_slots SET last_check=? WHERE slot=?',(item['id'],slot))
 
+    def confirmed_check(self,a,source_hash):
+        """Only issue fresh credit for a completed checker. Existing credits stay valid."""
+        cp=a.get('code_pass') or {}
+        if cp.get('status')!='ok' or cp.get('hash')!=source_hash:return False
+        if a['phase']==3 and a.get('accepted_job') and a['accepted_job']==cp.get('job'):
+            return True
+        if 'checkCompleted' in cp:return cp['checkCompleted'] is True
+        # 0.0.3 treated a clean early interpreter exit as success. The lab's
+        # final line is in code_pass, whereas lesson checks ended with a number.
+        if a['unit'].startswith('P.'):
+            return cp.get('output','').endswith('Проверены новые примеры и форма результата.')
+        with self.db() as db:
+            row=db.execute("""SELECT result FROM executions WHERE job=? AND attempt=? AND unit=?
+                              AND hash=? AND checking=1 AND status='ok'""",
+                           (cp.get('job'),a['id'],a['unit'],source_hash)).fetchone()
+        if not row or not row['result']:return False
+        lines=json.loads(row['result']).get('output','').strip().splitlines()
+        return (len(lines)>=2 and lines[-1]==cp.get('output') and
+                lines[-2].endswith('Проверены четыре набора. Ответ для вашего варианта'))
+
     def finish_run(self,result):
         learning=None
         with self.db() as db:
@@ -239,7 +261,9 @@ class Store:
                 learning=prep_store.finish(self,db,r,result)
             elif result['status']=='ok' and r['checking']:
                 aid=r['attempt']
-                cp=dict(status='ok',job=r['job'],hash=r['hash'],
+                # Jobs.worker has verified the checker's per-run completion marker.
+                result['checkCompleted']=True
+                cp=dict(status='ok',job=r['job'],hash=r['hash'],checkCompleted=True,
                         output=(result['output'].strip().splitlines() or [''])[-1])
                 sql="UPDATE attempts SET code_pass=?"
                 if r['unit'].startswith('P.'):
