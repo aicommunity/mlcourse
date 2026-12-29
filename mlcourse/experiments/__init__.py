@@ -192,7 +192,8 @@ def register(ids, steps=0, edit=False, sweep='', descending=False, **controls):
 def scene(title, summary, formula, metrics, columns=(), rows=(), **plots):
     # An editable 120-point sample can grow beyond the usual 150-row table.
     # Keep a matching row for every selectable observation.
-    limit=max(150,len(plots['points'])) if plots.get('dotParam') and 'points' in plots else 150
+    by_observation=plots.get('dotParam') or ('active' in plots and 'ids' in plots)
+    limit=max(150,len(plots['points'])) if by_observation and 'points' in plots else 150
     return dict(title=title, summary=summary, formula=formula, metrics=metrics,
                 columns=columns, rows=list(rows)[:limit], **plots)
 

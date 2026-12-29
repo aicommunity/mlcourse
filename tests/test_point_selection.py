@@ -118,3 +118,13 @@ def test_all_thirty_neighbors_can_vote_on_the_large_sample():
     votes = scene["metrics"]
     assert votes["Открыто A"] + votes["Открыто B"] == 30
     assert votes["Открыто A"] - votes["Открыто B"] == votes["Перевес A"]
+
+
+def test_last_added_neighbor_keeps_its_table_row():
+    m = model("02.02")
+    edits = {str(120+i): [2, i/15, i%2] for i in range(30)}
+    edits["150"] = [0, 0, 1]
+    state = m.create({"data": 1, "k": 30, "u": 0, "v": 0})
+    scene = m.evaluate(dict(state, t=1, edits=edits))
+    assert scene["active"] == 150
+    assert scene["rows"][150][:4] == [151, "B", 0, 1]
