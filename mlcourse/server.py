@@ -16,10 +16,10 @@ from urllib.parse import unquote, urlsplit
 
 from . import __version__,problems,labs,transfer,choices,lab_reports
 from .courseware import LEADS,SLIDE_INDEX,SLIDE_ACTIONS,DETAILS,UNITS,SOURCES,GLOSSARY,GLOSSARY_FORMS,WIDGETS,BASE,ROUTES,lesson,model,code
-from .storage import Store,fingerprint
+from .storage import AttemptChanged,Store,fingerprint,state_version
 from . import prep
 from .journal import Journal
-from .runs import Jobs
+from . import runs
 from .updates import UpdateBarrier
 from .cases import CASES,compare,public_questions,check_questions
 
@@ -170,7 +170,7 @@ class Service:
         self.journal=Journal(home)
         self.store=Store(home,self.journal)
         self.journal.started()
-        self.jobs=Jobs(home,self.store)
+        self.jobs=runs.Jobs(home,self.store)
         self.updates=UpdateBarrier()
         self.session=secrets.token_urlsafe(32)
         self.lock=threading.RLock()
@@ -342,7 +342,9 @@ class Service:
             preparation=bool(prep.exercises(key))
             if preparation and op=='new':
                 raise ValueError('Выберите новый вариант внутри конкретного упражнения.')
-            a=db.attempt(key,op=='new',create=op!='previous_edition')
+            # A late autosave or hint must not create work after a profile reset.
+            a=db.attempt(key,op=='new',create=op in ('open','new'),
+                         previous=b.get('aid') if op=='new' else None,profile=b.get('profileId'))
             if op in ('open','new'):
                 db.log(key,op)
                 practice=db.prep_open(a) if preparation else None
@@ -354,12 +356,11 @@ class Service:
                 revealed={str(i):_number_hints(key,a['seed'],i,a['hints'][str(i)])
                           for i in range(len(unit['tasks'])) if str(i) in a['hints']}
                 return dict(unit=unit,attempt=a,pins=db.pins(key),source=src,prep=practice,revealedHints=revealed,
-                            previousEditions=db.previous_editions(key),
+                            stateVersion=state_version(a['state']),
+                            previousEditions=db.previous_editions(key),runTimeLimit=runs.TIME_LIMIT,
                             progress=db.progress(),codePassed=code_passed,journalVariant=self.journal.variant(key,a),**db.draft(a))
-            if b.get('profileId') and b['profileId']!=db.draft(a)['owner']:
-                raise ValueError('Открыт другой профиль. Обновите страницу.')
             if b.get('aid')!=a['id']:
-                raise ValueError('Попытка изменилась. Откройте занятие заново.')
+                raise AttemptChanged('Попытка изменилась. Откройте занятие заново.')
             if op=='previous_edition':
                 previous = b.get('previous')
                 if type(previous) is not int:
@@ -398,13 +399,14 @@ class Service:
                     db.prep_slot(a,b.get('slot'))
             if op=='draft':return db.draft(a,b)
             if op=='remember':
-                state=exp.restore(b['state']) if UNITS[key].get('interactive',True) else {}
-                fields=dict(state=state)
-                if 'owner' in b:
-                    if b['owner']!=db.draft(a)['owner']:raise ValueError('Профиль изменился.')
-                    db.update(a,**fields)
+                if 'owner' in b and b.get('stateEdited') is False:
+                    # Visiting or leaving an unchanged scene cannot replace another tab's work.
+                    if b['owner']!=db.draft(a)['owner']:raise AttemptChanged('Профиль изменился.')
                     return dict(ok=True)
-                fields['note']=b.get('note','')[:6000]
+                state=exp.restore(b['state']) if UNITS[key].get('interactive',True) else {}
+                if 'owner' in b:
+                    return db.save_experiment(a,b['owner'],state,b.get('stateVersion',state_version(a['state'])))
+                fields=dict(state=state,note=b.get('note','')[:6000])
                 ans_updates={}
                 if key in labs.LABS and isinstance(b.get('summary'),dict):
                     ans_updates['summary']=b['summary']
@@ -430,19 +432,20 @@ class Service:
                 return dict(ok=True)
             if op=='save':return db.save(a,b['text'],b['hash'])
             if op=='run':
+                # Check the exact text that will be copied into the job. Legacy
+                # local callers without an editor can run the current file directly.
+                src=db.source(a)
+                if (preparation or 'profileId' in b or 'hash' in b) and b.get('hash')!=src['hash']:
+                    raise ValueError('Программа изменилась в другом окне. Сверьте текст перед запуском.')
                 check=labs.harness(key,a['seed']) if key in labs.LABS and b.get('checking') else ''
                 if preparation:
                     slot=a['prep']
-                    src=db.source(a)
-                    if b.get('hash')!=src['hash']:
-                        raise ValueError('Программа изменилась в другом окне. Сверьте текст перед запуском.')
                     if b.get('example'):
                         return self.jobs.start(key,a['id'],code(key,a['seed']),attempt=a)
                     if b.get('checking'):
                         check=prep.harness(slot['item'],a['seed'],slot['variant'])
-                    return self.jobs.start(key,a['id'],src['text'],check,attempt=a)
-                if key in problems.CODE:check=problems.harness(key,a['seed'])
-                return self.jobs.start(key,a['id'],db.source(a)['text'],check,attempt=a)
+                elif key in problems.CODE:check=problems.harness(key,a['seed'])
+                return self.jobs.start(key,a['id'],src['text'],check,attempt=a)
             if op in ('job','stop'):
                 jid=b['job']
                 if jid not in self.jobs.items:return db.result(jid,a['id'])
@@ -497,15 +500,22 @@ class Service:
                                       outcome='correct' if result['correct'] else 'wrong')
                 return result
             if op=='hint':
-                i=int(b['stage'])
-                if key not in problems.BANK or i not in range(3):
+                index=b.get('stage')
+                if key not in problems.BANK or type(index) not in (str,int) or str(index) not in ('0','1','2'):
                     raise ValueError('Неизвестное числовое задание.')
+                i=int(index)
                 levels=a['hints']
                 k=str(i)
                 previous=levels.get(k,0)
-                level=min(max(previous,0)+1,4) if isinstance(previous,int) else 1
+                previous=min(4,max(previous,0)) if type(previous) is int else 0
+                # The button names the next level seen in this tab. A retry or stale
+                # button reads the existing prefix without unlocking a further hint.
+                requested=b.get('level',min(previous+1,4))
+                if type(requested) is not int or not 1<=requested<=min(previous+1,4):
+                    raise ValueError('Недопустимый уровень подсказки.')
+                level=max(previous,requested)
                 hints=_number_hints(key,a['seed'],i,level)
-                if previous==4:
+                if level==previous:
                     return dict(hint=hints[-1],level=level,revealed=hints)
                 levels[k]=level
                 db.update(a,hints=levels)
@@ -667,7 +677,9 @@ def create_server(home,port=0):
             except (ValueError,TypeError,KeyError,IndexError,OSError) as exc:
                 with journal.context(trace):
                     note(False,type(exc).__name__)
-                self.send({'error':str(exc)},400)
+                data={'error':str(exc)}
+                if isinstance(exc,AttemptChanged):data['code']='attempt_changed'
+                self.send(data,400)
             except Exception as exc:
                 import traceback
                 traceback.print_exc()

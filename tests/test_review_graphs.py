@@ -20,19 +20,26 @@ def test_offline_formula_fonts():
 
 @pytest.mark.parametrize("key,previous", [
     ('01.05', '956bc721c69dbd25'),
+    ('01.05', '0849da87014ddc7b'),
     ('02.04', 'b437b0378600abc5'),
+    ('04.01', 'b941ad330b3e3134'),
     ('04.08', 'c56be1f97cec8f56'),
 ])
-def test_compatible_snapshots_from_003(tmp_path, key, previous, monkeypatch):
+def test_compatible_snapshots_from_003_and_004(tmp_path, key, previous, monkeypatch):
     db = Store(tmp_path)
     scene = evaluate(key)
-    db.pin(key, '0.0.3', scene)
+    if key == '04.01':
+        del scene['metrics']['Геометрический запас']  # absent in both earlier builds
+    db.pin(key, 'Прежний опыт', scene)
     with db.db() as conn:
         conn.execute('UPDATE snapshots SET engine=?', (previous,))
     pin, = db.pins(key)
     assert not pin['archived']
     assert pin['metrics'] == scene['metrics'] and pin['state'] == scene['state']
     assert pin['engine'] == previous
+    restored = model(key).evaluate(pin['state'])
+    assert restored['state'] == pin['state']
+    assert pin['metrics'].items() <= restored['metrics'].items()
     with monkeypatch.context() as patch:
         patch.setattr('mlcourse.storage.model_version', lambda _: 'future')
         assert db.pins(key)[0]['archived']
@@ -61,6 +68,39 @@ def test_edited_polynomial_discloses_rank_deficiency(edits, first):
     assert f'M ≥ {first}' in s['summary']
     assert s['state']['params']['M'] == 9
     assert np.isfinite(np.array(s['rows'], dtype=float)).all()
+
+
+@pytest.mark.parametrize('x', [.5, .2, 1e-8, -.09])
+@pytest.mark.parametrize('delta', [0., 1e-11])
+def test_collapsed_polynomial_uses_stable_mean(x, delta):
+    m = model('01.05')
+    edits = {str(i): [x + i*delta, .2 + i/100, 0] for i in range(10)}
+    with np.errstate(over='raise', invalid='raise', divide='raise'):
+        s = m.evaluate(dict(m.create({'M': 9, 'final': 1}), edits=edits))
+    assert 'однозначно' in s['summary'] and 'среднему' in s['summary']
+    assert ('почти' in s['summary']) == bool(delta)
+    assert s['state']['params']['M'] == 9
+    assert np.isfinite(list(s['metrics'].values())).all()
+    np.testing.assert_allclose(np.asarray(s['lines'][0]['xy'])[:, 1], .245, atol=1e-8)
+    scores = np.asarray(s['rows'])[:, 1:]
+    np.testing.assert_allclose(scores, np.tile(scores[0], (10, 1)))
+
+
+def test_manual_svm_margin_distinguishes_separation_from_band_width():
+    m = model('04.01')
+    separated = m.evaluate(m.create({'line': 1, 'angle': 0, 'bias': 0}))
+    crossing = m.evaluate(m.create({'line': 1, 'angle': 45, 'bias': 1}))
+    for s in (separated, crossing):
+        assert s['metrics']['Ширина'] == 2
+        assert s['metrics']['Геометрический запас'] == min(row[1] for row in s['rows'])
+    assert separated['metrics']['Геометрический запас'] > 0
+    assert crossing['metrics']['Геометрический запас'] < 0
+    optimal = m.evaluate(m.create())
+    actual = min(row[1] for row in optimal['rows']) * optimal['metrics']['Ширина'] / 2
+    assert optimal['metrics']['Геометрический запас'] == pytest.approx(actual, abs=1e-7)
+    # A degenerate optimum has no normal, hence no defined geometric distance.
+    overlap = m.evaluate(dict(edits={str(i): [0., 0., i % 2] for i in range(12)}))
+    assert overlap['metrics']['Ширина'] is overlap['metrics']['Геометрический запас'] is None
 
 
 @pytest.mark.parametrize('unit', ['02.01', 'X.01'])

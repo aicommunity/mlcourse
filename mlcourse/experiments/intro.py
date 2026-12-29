@@ -314,12 +314,18 @@ def generalize(rng,t,e,M,task,n,noise,truth,sample,final):
     tx,ty=train_pts[:,0],train_pts[:,1]
     u=np.linspace(.0025,.9975,200)
     val=f(u)+rng.normal(0,noise,len(u))
-    # Editing can leave fewer distinct abscissas than coefficients, even a
-    # single x. Keep the requested degree and explain non-uniqueness in class.
-    domain=None if tx.min()!=tx.max() else [tx[0]-1,tx[0]+1]
-    results=[np.polynomial.Polynomial.fit(tx,ty,k,domain=domain,full=True) for k in degrees]
-    fits=[model for model,_ in results]
-    deficient=[k for k,(_,info) in enumerate(results) if info[1]<k+1]
+    # Scaling a collapsed domain can amplify rounding noise to huge powers.
+    # Pick the constant least-squares solution explicitly, including at the
+    # precision limit of the editable plot, without changing the selected M.
+    span=np.ptp(tx)
+    collapsed=span<=np.sqrt(np.finfo(float).eps)*max(1.,np.max(abs(tx)))
+    if collapsed:
+        fits=[np.polynomial.Polynomial([ty.mean()])]*len(degrees)
+        deficient=[]
+    else:
+        results=[np.polynomial.Polynomial.fit(tx,ty,k,full=True) for k in degrees]
+        fits=[model for model,_ in results]
+        deficient=[k for k,(_,info) in enumerate(results) if info[1]<k+1]
     scores=[[k,np.mean((ty-m(tx))**2),np.mean((val-m(u))**2)] for k,m in zip(degrees,fits)]
     m=fits[M]
     test=np.random.default_rng(81459).uniform(0,1,200)
@@ -328,7 +334,10 @@ def generalize(rng,t,e,M,task,n,noise,truth,sample,final):
     all_pts=np.r_[np.c_[tx,ty,np.zeros(len(tx))],np.c_[u[::10],val[::10],np.ones(20)]]
     all_ids=train_ids+[1000+j for j in range(20)]
     summary='Шаг или клик на нижнем графике меняет степень M. Синие точки можно двигать и добавлять прямо на графике. Оранжевые квадраты образуют проверочную выборку. Рост ошибки валидации при падении ошибки обучения указывает на переобучение.'
-    if deficient:
+    if collapsed:
+        summary+=(' Все x совпадают.' if span==0 else ' Значения x почти совпадают. Для устойчивости считаем их одинаковыми.')
+        summary+=' При M ≥ 1 коэффициенты по одному x нельзя определить однозначно. Показано постоянное решение, равное среднему y обучающих точек. Раздвиньте точки по горизонтали.'
+    elif deficient:
         summary+=f' При M ≥ {deficient[0]} коэффициенты по этим точкам нельзя определить однозначно. Показано одно из решений. Добавьте точки с разными x или уменьшите степень.'
     return scene('От константы к полиному',summary,
         rf'y(x,w)=\sum_{{j=0}}^{{{M}}}w_jx^j',{'MSE обучения':scores[M][1],'MSE валидации':scores[M][2],'Контроль без шума':np.mean((m(test)-f(test))**2) if final else 'скрыт'},

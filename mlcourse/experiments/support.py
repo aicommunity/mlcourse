@@ -57,10 +57,11 @@ def _svm_core(rng,t,e,C,outlier,line,angle,bias):
 def svm_band(rng,t,e,C,line,outlier,angle,bias):
     x,y,ids,m,alpha,w,b,margins,slacks,norm,i,lines,handles=_svm_core(rng,t,e,C,outlier,line,angle,bias)
     width=2/norm if norm>1e-8 else None
+    margin=margins.min()/norm if norm>1e-8 else None
     return scene('Ширина разделяющей полосы',
-        'Синее кольцо отмечает выбранную точку. Отступ M меньше единицы означает нарушение ξ = 1 − M. Перетаскивайте маркеры на прямой, чтобы самостоятельно построить самую широкую полосу (в режиме «Своя» длина нормали равна 1).',
+        'Синее кольцо отмечает выбранную точку. При M < 1 нарушение ξ = 1 − M. Ширина между линиями s = −1 и s = 1 равна 2/‖w‖. В режиме «Своя» она всегда равна 2. Двигайте маркеры и увеличивайте геометрический запас min Mᵢ/‖w‖. При положительном запасе все точки разделены правильно, а пустая симметричная полоса вдвое шире запаса.',
         rf'J=\tfrac12\cdot {norm:.3f}^2+{C}\cdot {slacks.sum():.3f}',
-        {'Ширина':width,'Функционал':.5*norm**2+C*slacks.sum(),'M':margins[i],'ξ':slacks[i]},
+        {'Ширина':width,'Геометрический запас':margin,'Функционал':.5*norm**2+C*slacks.sum(),'M':margins[i],'ξ':slacks[i]},
         ['№','M','ξ','Cξ'],[(j+1,r,z,C*z) for j,r,z in zip(ids,margins,slacks)],
         **cloud(x,y,ids,stepLimit=len(y)-1,heat=field(lambda u:(u@w+b>=0).astype(int)),active=i,dotParam='__t__',
                 emphasis=slacks,lines=lines,lineHandles=handles),

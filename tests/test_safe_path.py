@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from mlcourse import prep
+from mlcourse import labs, prep, problems, runs
 from mlcourse.server import Service
 
 
@@ -127,3 +127,43 @@ def solve(raw):
     )
     assert result.returncode == 0, result.stderr
     assert 'PREP:ok' in result.stdout
+
+
+@pytest.mark.parametrize('safe_path', [False, True], ids=['default', 'safe-path'])
+@pytest.mark.parametrize('key', [*sorted(problems.CODE), *labs.LABS, *prep.TASKS])
+def test_all_reference_solutions_complete_their_checks(tmp_path, monkeypatch, key, safe_path):
+    """Run each real checker in its own child. Test imports and grading, not the maths."""
+    from test_learning import BODIES
+    from test_prep import solution
+
+    seed = 47
+    if key in problems.CODE:
+        expr = problems.BANK[key][1][2][1]
+        source = problems.starter(key, seed).replace('result = None', 'result = ' + expr)
+        check = problems.harness(key, seed)
+        message = 'Проверены четыре набора'
+    elif key in labs.LABS:
+        body = BODIES[int(key[2:]) - 1]
+        source = labs.LABS[key]['starter'].replace('return None', body)
+        check = labs.harness(key, seed)
+        message = 'Проверены новые примеры и форма результата.'
+    else:
+        source = solution(key, 1)
+        check = prep.harness(key, seed, 1)
+        message = 'PREP:ok'
+    if safe_path:
+        monkeypatch.setenv('PYTHONSAFEPATH', '1')
+    else:
+        monkeypatch.delenv('PYTHONSAFEPATH', raising=False)
+    if sys.version_info >= (3, 11):
+        check = f'import sys\nassert sys.flags.safe_path == {safe_path}\n' + check
+    jobs = runs.Jobs(tmp_path / 'Проверка кода')
+    try:
+        job = jobs.start(key, 1, source, check)
+        item = jobs.items[job['id']]
+        item['worker'].join(timeout=runs.TIME_LIMIT + 15)
+        assert item['status'] == 'ok', item['output']
+        assert message in item['output']
+        assert not list(item['folder'].glob('*.done'))
+    finally:
+        jobs.close()

@@ -15,7 +15,7 @@ const path=(d,stroke='#94aaa4',w=1,a={})=>tag('path',{d,fill:'none',stroke,'stro
 const svg=(body,h=320,cls='',attr={})=>tag('svg',{viewBox:`0 0 600 ${h}`,class:'plot '+cls,'aria-label':'Схема вычисления',...attr},body)
 
 export function isIsometric(key){
- return /^(11\.01|02\.0[12456]|03\.0[1-5]|04\.0[1-5]|05\.0[12]|X\.07|06\.0[5-8]|07\.|X\.0[13]|X\.1[345]|P\.0[2479])/.test(key||'')
+ return /^(11\.01|02\.0[12456]|03\.0[1-5]|04\.0[1-5]|05\.0[12]|06\.0[5-8]|07\.|X\.0[1357]|X\.1[345]|P\.0[2479])/.test(key||'')
 }
 
 const heatImageCache=new Map()

@@ -3,7 +3,9 @@ import argparse
 import json
 
 from mlcourse.courseware import UNITS
+from mlcourse.runs import TIME_LIMIT
 from tools.student import goto, opened, visit
+from tools.ui_regressions import hold, release
 
 
 def hint_state(page):
@@ -146,34 +148,122 @@ def map_position(page, origin, db):
         page.set_viewport_size(original_viewport)
 
 
-def cancel_map_return(page, origin, db):
-    page.goto(origin+"#home")
+def map_keyboard(page, origin, db):
+    page.goto(origin+"#map")
+    page.wait_for_selector("#dagBoard")
+    for selector, attr in ((".dagChapNode", "data-chap"), (".dagFilterBtn", "data-filter")):
+        controls = page.locator(selector)
+        controls.first.focus()
+        for i in range(controls.count()):
+            item = controls.nth(i)
+            assert item.evaluate("e=>document.activeElement===e"), (selector, i)
+            chapter = item.get_attribute(attr)
+            page.keyboard.press("Enter" if i % 2 else "Space")
+            assert item.evaluate("e=>document.activeElement===e"), (selector, i)
+            assert item.get_attribute("aria-pressed") == "true", chapter
+            assert page.evaluate("history.state.mapChapter") == chapter
+            page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.closest('#dagBoard')!==null")
+    print("Map: uninterrupted keyboard traversal of all chapter controls OK", flush=True)
+
+
+def cancel_map_return(page, origin, db, key="P.01"):
+    if page.url != origin+"#home":
+        page.goto(origin+"#home")
+    page.wait_for_selector(".hero")
     page.click('a[href="#map"]')
     page.click('[data-filter="P"]')
-    page.click('.dagNode[data-unit="P.01"]')
-    opened(page, "P.01")
+    page.click(f'.dagNode[data-unit="{key}"]')
+    opened(page, key)
     # Keep a later entry so a pushState workaround would discard it.
     page.click('header nav a[href="#home"]')
     page.wait_for_selector(".hero")
     page.go_back()
-    opened(page, "P.01")
+    opened(page, key)
     page.click('[data-tab="tasks"]')
     edited = page.input_value("#source") + "\n# unfinished changes\n"
     page.fill("#source", edited)
+    if key == "P.03":
+        assert page.evaluate("window.navigation === undefined")
     entries = page.evaluate("history.length")
+    page.click('header nav a[href="#home"]')
+    page.click("#dlgCancel")
+    assert page.url.endswith("#lesson/"+key)
+    assert page.input_value("#source") == edited
+    assert page.evaluate("history.length") == entries, "Cancelled click added an entry"
     page.go_back()
     page.click("#dlgCancel")
-    page.wait_for_function("location.hash==='#lesson/P.01' && !document.querySelector('#dialog').open")
+    page.wait_for_function("key=>location.hash==='#lesson/'+key && !document.querySelector('#dialog').open", arg=key)
     assert page.input_value("#source") == edited
     assert page.evaluate("history.length") == entries, "Cancel discarded forward history"
     page.go_back()
     page.click("#dlgOk")
     page.wait_for_selector('#dagFilters [data-filter="P"].primary')
     page.go_forward()
-    opened(page, "P.01")
+    opened(page, key)
     page.click('[data-tab="tasks"]')
     assert page.input_value("#source") == edited
+    page.go_forward()
+    page.click("#dlgOk")
+    page.wait_for_selector(".hero")
     print("Map: cancelled Back preserved the editor, chapter and history", flush=True)
+
+
+def no_navigation_api(page, origin, db):
+    # Older browsers have the History API but no Navigation API.
+    page.evaluate("Object.defineProperty(window,'navigation',{configurable:true,value:undefined})")
+    try:
+        cancel_map_return(page, origin, db, "P.03")
+    finally:
+        page.evaluate("delete window.navigation")
+
+
+def import_order(page, origin, db):
+    goto(page, origin, "02.01")
+    field = page.locator('[data-key="w"]')
+    field.wait_for(state="attached")
+
+    def export():
+        with page.expect_download() as downloaded:
+            page.click("#exportData")
+        return json.loads(downloaded.value.path().read_text(encoding="utf-8-sig"))
+
+    record = export()
+    record["state"]["params"]["w"] = .1
+
+    def load():
+        page.set_input_files("#importFile", dict(name="earlier.json", mimeType="application/json",
+                                                 buffer=json.dumps(record).encode()))
+
+    def slider():
+        field.evaluate("e=>{e.value=3.6;e.dispatchEvent(new Event('input',{bubbles:true}))}")
+
+    for first, last, expected in [(slider, load, .1), (load, slider, 3.6)]:
+        hold(page, "scene")
+        first()
+        page.wait_for_function("()=>!!window.release")
+        seq = page.get_attribute("#graphic", "data-render-seq")
+        last()
+        page.wait_for_function("old=>document.querySelector('#graphic').dataset.renderSeq!==old", arg=seq)
+        release(page)
+        assert export()["state"]["params"]["w"] == expected
+        assert float(field.input_value()) == expected
+    print("Imports and slider updates: the last action wins in both orders", flush=True)
+
+
+def editor_contract(page, origin, db):
+    for key in ["00.01", "01.02", "P.02"]:
+        goto(page, origin, key)
+        page.click('[data-tab="tasks"]')
+        assert f"Лимит {TIME_LIMIT} с." in page.locator("#file + .compact").text_content()
+        if key == "00.01":
+            continue
+        page.fill("#source", "print('editor contract')\n")
+        with page.expect_request(origin+"api/run") as request:
+            page.click("#run")
+        assert request.value.post_data_json["hash"] == db.source(db.attempt(key))["hash"]
+        page.wait_for_selector("#run:enabled")
+    print("Editor: displayed time limit and submitted file revision OK", flush=True)
 
 
 def cancel_illustrations(page, origin, db):
@@ -246,7 +336,8 @@ def check(browser):
         with visit(engine) as (page, origin, db, errors):
             page.set_default_timeout(20000)
             print(engine, page.context.browser.version, flush=True)
-            for case in (hints, course_map, map_position, lab_map, cancel_illustrations, cancel_map_return):
+            for case in (hints, course_map, map_position, lab_map, map_keyboard, cancel_illustrations,
+                         import_order, editor_contract, cancel_map_return, no_navigation_api):
                 try:
                     case(page, origin, db)
                 except AssertionError as error:

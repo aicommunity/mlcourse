@@ -4,6 +4,12 @@ from pathlib import Path
 import sys
 
 
+def completion_file(check_file):
+    """Keep the per-run signal distinct from files produced by exercises."""
+    folder = Path(check_file).parent
+    return folder / f'.mlcourse-{folder.name}.done'
+
+
 def load_solve(check_file):
     # check.py and solution.py are saved together. Keep the interpreter's
     # safe-path setting and never add the job directory to sys.path.

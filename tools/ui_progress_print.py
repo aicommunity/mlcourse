@@ -106,16 +106,17 @@ def chromium_print(browser_type):
         yield render
 
 
-def verify(pdf, full, with_name):
+def verify(pdf, progress, with_name):
     pages = PdfReader(io.BytesIO(pdf)).pages
     texts = []
     for page in pages:
         assert abs(float(page.mediabox.width)-595) < 2 and abs(float(page.mediabox.height)-842) < 2
         texts.append("".join(page.extract_text().split()))
     assert ("ReportMarker" in texts[0]) == with_name
-    expected = [k for k, unit in UNITS.items() if full or unit["route"] == "core"]
+    expected = [k for k, unit in UNITS.items() if k in progress or unit["route"] == "core"]
     header = "ЗанятиеТемаРезультат"
-    status = "Изучается" if full else "Неначато"
+    labels = {-1: "Нужнаповторнаяпроверка", 0: "Изучается", 1: "Первыйрасчёт",
+              2: "Практикавыполнена", 3: "Освоено"}
     rows = []
     for text in texts:
         # PDF draw order may put a positioned table after later content.
@@ -125,7 +126,7 @@ def verify(pdf, full, with_name):
         if header in progress:
             # PDF text order may place the sticky table heading last.
             rows_on_page = progress.split("Прогресс")[-1].replace(header, "")
-            assert rows_on_page.endswith(status), "Row split before the result column"
+            assert rows_on_page.endswith((*labels.values(), "Неначато")), "Row split before the result column"
             rows.append(rows_on_page)
         if sep:
             break
@@ -133,8 +134,9 @@ def verify(pdf, full, with_name):
           header in texts[0] and expected[0] in texts[0], flush=True)
     assert header in texts[0] and expected[0] in texts[0], "Progress missing from page one"
     assert len(rows) >= 2
-    expected_rows = [key + "".join(UNITS[key]["title"].split()) for key in expected]
-    assert "".join(rows).split(status) == [*expected_rows, ""], "Missing or split rows"
+    expected_rows = [key + "".join(UNITS[key]["title"].split()) + labels.get(progress.get(key), "Неначато")
+                     for key in expected]
+    assert "".join(rows) == "".join(expected_rows), "Missing, duplicated or incorrect progress rows"
 
 
 def check(browser, output):
@@ -148,24 +150,33 @@ def check(browser, output):
         server.service.journal.configure("off")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for full in (False, True):
-                if full:
+            for profile in ("empty", "all", "mixed"):
+                if profile == "all":
                     for unit in UNITS:
                         db.attempt(unit)
+                elif profile == "mixed":
+                    for i, unit in enumerate(UNITS):
+                        attempt = db.attempt(unit)
+                        if i % 5 == 4:
+                            with db.db() as conn:
+                                conn.execute("UPDATE attempts SET revision=? WHERE id=?", ("earlier", attempt["id"]))
+                        else:
+                            db.update(attempt, phase=i % 5)
+                progress = db.progress()
                 for engine in ("chromium", "firefox"):
                     if browser not in ("both", engine):
                         continue
                     driver = (chromium_print(pw.chromium) if engine == "chromium" else
-                              firefox_print(pw.firefox.executable_path, Path(home) / f"ff-{full}"))
+                              firefox_print(pw.firefox.executable_path, Path(home) / f"ff-{profile}"))
                     with driver as render:
                         for with_name in (False, True):
-                            label = f"{engine}-{'all' if full else 'empty'}-{'named' if with_name else 'anonymous'}"
+                            label = f"{engine}-{profile}-{'named' if with_name else 'anonymous'}"
                             print(label, flush=True)
                             pdf = render(f"http://127.0.0.1:{server.server_port}/#history", with_name)
                             if output:
                                 (output / (label + ".pdf")).write_bytes(pdf)
                             try:
-                                verify(pdf, full, with_name)
+                                verify(pdf, progress, with_name)
                             except AssertionError as error:
                                 failures.append((label, str(error)))
         finally:

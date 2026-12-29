@@ -97,7 +97,7 @@ async function api(op,b={},opts={}){
    note('api-error',{op,code:'Error'});e.logged=true;throw e
  }
  if(data.error||!res.ok){
-   const e=Error(data.error||'Ошибка сервиса');e.logged=true
+   const e=Error(data.error||'Ошибка сервиса');e.logged=true;e.code=data.code
    note('api-error',{op,http:res.status})
    throw e
  }
@@ -108,7 +108,16 @@ async function call(op,body={},c=current,opts={}){
    if(c.conflict)compareDraft(c)
    throw Error('Сначала подтвердите сохранение черновика.')
  }
- return api(op,{unit:c.unit.id,aid:c.attempt.id,profileId:c.owner,...(c.prep?{slot:c.prep.slot}:{}),...body},opts)
+ try{
+   return await api(op,{unit:c.unit.id,aid:c.attempt.id,profileId:c.owner,...(c.prep?{slot:c.prep.slot}:{}),...body},opts)
+ }catch(e){
+   if(e.code==='attempt_changed'&&current===c){
+     c.conflict={attempt:e.message}
+     draftStatus(c,e.message,()=>compareDraft(c))
+     if(op!=='draft')compareDraft(c)
+   }
+   throw e
+ }
 }
 window.addEventListener('unhandledrejection',e=>{if(e.reason?.name==='AbortError')return;toast(e.reason.message);console.error(e.reason)})
 function download(name,data,type='application/json'){
@@ -360,7 +369,19 @@ function renderDagSection(host){
  }
  const selectChapter=chapter=>{
    activeChap=chapter
-   drawOverview();drawFilters();drawBoard()
+   // Keep the focused button or SVG node in the tab order across selections.
+   for(const node of host.querySelectorAll('[data-chap]')){
+     const active=node.dataset.chap===chapter
+     node.classList.toggle('is-selected',active)
+     node.setAttribute('aria-pressed',String(active))
+   }
+   for(const button of host.querySelectorAll('[data-filter]')){
+     const active=button.dataset.filter===chapter
+     button.classList.toggle('primary',active)
+     button.setAttribute('aria-pressed',String(active))
+   }
+   if(document.activeElement?.matches('[data-open-chap]'))host.querySelector(`[data-filter="${chapter}"]`).focus({preventScroll:true})
+   drawBoard()
    boardWrap.scrollLeft=0
    saveMapView()
  }
@@ -368,7 +389,7 @@ function renderDagSection(host){
  const doneN=states.filter(s=>s==='done').length,readyN=states.filter(s=>s==='ready').length,lockedN=states.filter(s=>s==='locked').length
  host.innerHTML=`<div class="row spread"><div><h1>Карта курса</h1><p class="muted">Стрелка ведёт от занятия к тем, что на него опираются. Все занятия открыты; карта подсказывает удобный порядок.</p><small>Освоено ${doneN} из ${course.units.length} · Можно начинать: ${readyN} · Сначала пройти предыдущие: ${lockedN}</small></div>
  <div class="dagLegend"><span class="dagChip done">✓ Освоено</span><span class="dagChip ready">● Можно начинать</span><span class="dagChip locked">○ Сначала предыдущие</span></div></div>
- <div class="dagOverviewWrap"><svg id="dagOverviewSvg" class="dagOverviewSvg" viewBox="0 0 960 278" role="img" aria-label="Схема зависимостей глав курса"></svg></div>
+ <div class="dagOverviewWrap"><svg id="dagOverviewSvg" class="dagOverviewSvg" viewBox="0 0 960 278" role="group" aria-label="Схема зависимостей глав курса"></svg></div>
  <div class="row dagFilters" id="dagFilters"></div>
  <div id="dagBoardWrap" class="dagBoardWrap"><div id="dagBoard" class="dagBoard"></div></div>
  <p id="dagHint" class="muted compact">Нажмите на главу вверху или на узел занятия ниже, чтобы перейти к нему; наведение подсвечивает связи.</p>`
@@ -392,7 +413,7 @@ function renderDagSection(host){
      const st=n===items.length&&items.length?'done':(hasReady||n>0)?'ready':'locked'
      const fillW=items.length?Math.round((W-16)*n/items.length):0
      const sel=activeChap===m
-     return `<g class="dagChapNode state-${st} ${sel?'is-selected':''}" data-chap="${m}" tabindex="0" role="button" aria-label="Глава ${m} ${esc(chapNames[m])}, освоено ${n} из ${items.length}">
+     return `<g class="dagChapNode state-${st} ${sel?'is-selected':''}" data-chap="${m}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="Глава ${m} ${esc(chapNames[m])}, освоено ${n} из ${items.length}">
        <rect x="${x}" y="${y}" width="${W}" height="${H}" rx="10"/>
        <text x="${x+9}" y="${y+18}" class="dagChapId">${m} · ${n}/${items.length}</text>
        <text x="${x+9}" y="${y+34}" class="dagChapTitle">${esc(chapNames[m])}</text>
@@ -595,45 +616,71 @@ import {labPages,readLabSummary,summaryBlock,labForm,restoreLabDraft,validateLab
 async function remember(c=current){
  if(!c||c.demo||!c.state)return
  clearTimeout(saveTimer)
- if(!await flushDraft(c)){if(c.conflict)compareDraft(c);else toast('Сначала сохраните черновик.');return false}
- // Parameter previews and brush strokes may last longer than the autosave delay.
- const payload={state:c.gesture?.before??c.state,owner:c.owner}
- if(c.unit.lab){
-   const summary=readLabSummary()||c.attempt.labSummary
-   if(summary)payload.summary=summary
- }
- if(!c.unit.tasks.length&&!c.unit.lab&&c.unit.choices?.length&&c===current){
-   const picked=Object.fromEntries(c.unit.choices.map((_,i)=>[i,$(`input[name=choice${i}]:checked`)?.value]).filter(([,v])=>v!=null))
-   if(Object.keys(picked).length)payload.choices=picked
- }
- await call('remember',payload,c)
+ // Wait for this tab's preceding write before choosing the base for a new one.
+ while(c.remembering)if(await c.remembering===false)return false
+ if(current!==c)return
+ c.remembering=rememberNow(c)
+ try{return await c.remembering}finally{c.remembering=null}
 }
-let displayedEntry,returningToEditor
-function cancelNavigation(prev){
- // Back already selected the map's entry. Replacing it would erase the chapter
- // and its scroll positions. Return to the live editor without reopening it.
- if(location.hash==='#map'&&history.state?.visited){
-   const destination=window.navigation?.currentEntry
-   if(destination&&displayedEntry?.index>=0&&displayedEntry.index!==destination.index){
-     returningToEditor=displayedEntry.key
-     history.go(displayedEntry.index-destination.index)
-   }else{
-     // Older browsers cannot identify the original entry in the history stack.
-     history.pushState({visited:true},'',prev.hash)
+async function rememberNow(c){
+ if(!await flushDraft(c)){if(c.conflict)compareDraft(c);else toast('Сначала сохраните черновик.');return false}
+ if(c.experimentConflict){compareExperiment(c);return false}
+ // Parameter previews and brush strokes may last longer than the autosave delay.
+ const state=c.gesture?.before??c.state,key=JSON.stringify(state)
+ try{
+   const r=await call('remember',{state,owner:c.owner,stateVersion:c.stateVersion,stateEdited:key!==c.savedState},c)
+   if(r.conflict){
+     c.experimentConflict=r
+     compareExperiment(c)
+     return false
    }
- }else history.replaceState(null,'',prev.hash)
+   if(r.stateVersion){c.stateVersion=r.stateVersion;c.savedState=key}
+ }catch(e){
+   if(e.code!=='attempt_changed')toast('Не удалось сохранить состояние занятия. Повторите попытку.')
+   return false
+ }
+}
+let displayedEntry,displayedPosition=0,returningToEditor
+const confirmDeparture=()=>uiConfirm('Несохранённый код','В редакторе есть несохранённый код. Перейти, оставив изменения в черновике?','Перейти')
+async function visitLink(hash,state){
+ const prev=current
+ if(busy)return toast('Остановите программу перед переходом.')
+ if(prev?.dirty&&!await confirmDeparture())return
+ if(current!==prev)return
+ history.pushState(state,'',hash)
+ await navigate(prev)
+}
+// Confirm a fresh click before the browser appends an entry. Otherwise Cancel
+// would leave two identical lesson entries and discard the Forward history.
+document.addEventListener('click',e=>{
+ if((!current?.dirty&&!busy)||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
+ const link=e.target.closest('a[href^="#"]')
+ if(!link||!link.hash||link.hash===location.hash||link.target||link.hasAttribute('download'))return
+ e.preventDefault()
+ void visitLink(link.hash,null)
+})
+function cancelNavigation(prev){
+ // Back/Forward has already moved. Restore the live editor and leave the
+ // destination's filter and scroll state intact, including without Navigation API.
+ const destination=window.navigation?.currentEntry
+ const delta=destination&&displayedEntry?.index>=0?
+   displayedEntry.index-destination.index:displayedPosition-(history.state?.position??displayedPosition+1)
+ if(delta){
+   returningToEditor=prev
+   history.go(delta)
+ }else history.replaceState({...history.state,position:displayedPosition},'',prev.hash)
  viewsForBack=false
 }
-async function navigate(){
+async function navigate(approved){
  if(!course)return
  if(returningToEditor){
-   const restored=window.navigation?.currentEntry?.key===returningToEditor
+   const restored=current===returningToEditor&&location.hash===current.hash
    returningToEditor=null
    if(restored){viewsForBack=false;return}
  }
  if(busy){toast('Остановите программу перед переходом.');return cancelNavigation(current)}
  let prev=current
- if(prev?.dirty&&!(await uiConfirm('Несохранённый код','В редакторе есть несохранённый код. Перейти, оставив изменения в черновике?','Перейти')))return cancelNavigation(prev)
+ if(prev?.dirty&&prev!==approved&&!await confirmDeparture())return cancelNavigation(prev)
  const n=++navEpoch
  prev?.gesture?.cancel()
  stop();clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null;capture(prev)
@@ -654,7 +701,8 @@ async function navigate(){
  const labOrigin=where==='lesson'&&lab?.lab_topics?.includes(key)?origin:null
  const {returnTo,restore}=history.state||{}
  const {mapChapter,mapScroll}=where==='map'&&history.state||{}
- history.replaceState({visited:true,labOrigin,returnTo,restore,mapChapter,mapScroll,movedFrom:history.state?.movedFrom},'',location.href)
+ displayedPosition=history.state?.position??displayedPosition+1
+ history.replaceState({visited:true,position:displayedPosition,labOrigin,returnTo,restore,mapChapter,mapScroll,movedFrom:history.state?.movedFrom},'',location.href)
  displayedEntry=window.navigation?.currentEntry
  enter(location.hash||'#home')
  document.title='ML Course · Машинное обучение'
@@ -678,7 +726,7 @@ async function navigate(){
  if((where==='lesson'||where==='demo')&&unit(key))return openLesson(key,where==='demo')
  home()
 }
-window.onbeforeunload=e=>{if(current?.pending||current?.dirty||caseDrafts.size){e.preventDefault();e.returnValue=''}}
+window.onbeforeunload=e=>{if(current?.pending||current?.dirty||current?.experimentConflict||caseDrafts.size){e.preventDefault();e.returnValue=''}}
 window.onpagehide=()=>{remember().catch(()=>{})}
 let viewsForBack=false
 window.addEventListener('popstate',e=>{viewsForBack=!!e.state?.visited})
@@ -1306,12 +1354,28 @@ function controls(c){
  $('#importData').onclick=()=>$('#importFile').click()
  $('#importFile').onchange=async e=>{
    const f=e.target.files[0];if(!f)return
+   e.target.value=''
    if(f.size>4000000)return toast('Выберите JSON одного эксперимента.')
+   const before=serial
+   c.importFile=f
    let record
-   try{record=JSON.parse(await f.text())}catch{return toast('Некорректный JSON.')}
-   if(record.unit!==u.id||!record.state)return toast('Нужны данные этого занятия.')
-   stop();const s=await call('scene',{state:record.state},c)
-   if(c===current){c.undo.push(c.state);$('#undo').disabled=false;showResult(c,s);toast(record.version===course.version?'Настройки восстановлены':'Другая версия. Сверьте результат.')}
+   try{record=JSON.parse(await f.text())}catch{if(current===c&&c.importFile===f)toast('Некорректный JSON.');return}
+   if(c!==current||c.importFile!==f||serial!==before)return
+   if(record?.unit!==u.id||!record.state)return toast('Нужны данные этого занятия.')
+   // Imports and slider previews compete for the same scene. Invalidate
+   // older responses even if the request has already left the network.
+   stop();clearTimeout(sceneTimer);sceneAbort?.abort()
+   const n=++serial,controller=sceneAbort=new AbortController()
+   try{
+     const s=await call('scene',{state:record.state},c,{signal:controller.signal})
+     if(c!==current||serial!==n)return
+     c.undo.push(c.state);$('#undo').disabled=false;showResult(c,s)
+     toast(record.version===course.version?'Настройки восстановлены':'Другая версия. Сверьте результат.')
+   }catch(error){
+     if(c===current&&serial===n&&error.name!=='AbortError'){
+       c.state=structuredClone(c.scene.state);updateKnobs();toast(error.message)
+     }
+   }finally{if(sceneAbort===controller)sceneAbort=null}
  }
  $('#exportPic').onclick=()=>{
    let item=$('#graphic svg')
@@ -1538,21 +1602,18 @@ function followTopic(e,c){
  if(!custom&&!route&&c.unit.lab)return
  e.preventDefault()
  const returnTo=route?c.returnTo:returnPoint(c,custom?'route':'topic')
- history.pushState({returnTo},'',dest)
- void navigate()
+ void visitLink(dest,{returnTo})
 }
 function restoreTopic(e,c){
  if(!c.returnTo||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
  e.preventDefault()
- history.pushState({restore:c.returnTo},'',e.currentTarget.hash)
- void navigate()
+ void visitLink(e.currentTarget.hash,{restore:c.returnTo})
 }
 function followLabTopic(e){
  // Preserve native open-in-new-tab behaviour. Only this visit has a lab to return to.
  if(e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
  e.preventDefault()
- history.pushState({labOrigin:current.hash,returnTo:returnPoint(current,'lab')},'',e.currentTarget.hash)
- void navigate()
+ void visitLink(e.currentTarget.hash,{labOrigin:current.hash,returnTo:returnPoint(current,'lab')})
 }
 function labTopics(u){
  const [main,...related]=u.lab_topics
@@ -1580,7 +1641,9 @@ function sourcesLine(u){
 }
 async function openLesson(key,demo=false,newTry=false){
  const expected=location.hash
- const r=await api(demo?'demo':newTry?'new':'open',{unit:key})
+ let r
+ try{r=newTry?await call('new'):await api(demo?'demo':'open',{unit:key})}
+ catch(e){if(e.code==='attempt_changed')return;throw e}
  if(location.hash!==expected)return
  if(r.progress)course.progress=r.progress
  if(newTry)current?.pyEditor?.destroy()
@@ -1697,6 +1760,7 @@ async function openLesson(key,demo=false,newTry=false){
    $('#reveal').setAttribute('aria-expanded',String(visible))
  }
  c.state=result?.state??{}
+ c.savedState=JSON.stringify(c.state)
  if(interactive){
    c.scene=result
    controls(c);showResult(c,result)
@@ -1762,7 +1826,7 @@ function editor(c){
  <textarea id="source" class="code" spellcheck="false" wrap="off" aria-label="Программа Python" ${c.demo?'readonly':'aria-describedby="editorTabHint"'}></textarea>
  ${c.demo?'':'<small id="editorTabHint">Tab вставляет отступ. Чтобы выйти из редактора, нажмите Esc, затем Tab.</small>'}
  ${c.demo?'':`<div id="codeActions" class="row"><button id="run" class="primary">▶ Запустить</button>${c.prep?'<button id="assess">Проверить задачу</button>':u.lab?'<button id="assess">Проверить функцию</button>':''}<button id="halt" disabled>Стоп</button><button id="save">Сохранить</button><button id="reload">Перечитать</button><button id="folder">Папка</button><button id="selectEdit">К правке</button>${original?`<button id="originalCode" hidden>Исходный пример</button>`:``}</div>
- <small id="file"></small><p class="compact">Программа выполняется с вашими правами на этом компьютере. Запускайте только знакомый код. Лимит ${u.lab?60:20} с.</p>
+ <small id="file"></small><p class="compact">Программа выполняется с вашими правами на этом компьютере. Запускайте только знакомый код. Лимит ${c.runTimeLimit} с.</p>
  <pre class="script" id="console" role="status">Здесь появится результат запуска.</pre>
  <div id="tracebackBar" class="tb-bar" hidden></div>
  <div id="labPlots" hidden></div>
@@ -1855,7 +1919,7 @@ function editor(c){
      tbBar.hidden=true;tbBar.replaceChildren()
      plotsEl.hidden=true;plotsEl.replaceChildren()
      pyEd.setErrorLine(null)
-     let j=await call('run',{checking,...(slot?{slot,example,hash:c.source.hash}:{})},c)
+     let j=await call('run',{checking,hash:c.source.hash,...(slot?{slot,example}:{})},c)
      c.job=j.id
      lockSelection(false)
      while(j.status==='running'){
@@ -1883,6 +1947,12 @@ function editor(c){
      if(required){
        c.codePassed=j.status==='ok'
        $('#codeStatus').textContent=j.status==='ok'?'Есть результат. Проверьте ответы.':'Исправьте программу и запустите ещё раз.'
+     }
+   }catch(e){
+     if(!e.logged)throw e
+     if(current===c&&slot===c.prep?.slot){
+       log.textContent=e.message
+       toast(e.message)
      }
    }finally{lockSelection(false);disabled(false)}
  }
@@ -2111,10 +2181,12 @@ function tasks(c){
      if(button.hasAttribute('aria-busy'))return
      button.setAttribute('aria-busy','true')
      try{
-       const response=await call('hint',{stage:i},c)
+       const response=await call('hint',{stage:i,level:hints.length+1},c)
        if(current!==c)return
        hints=response.revealed
        showHints()
+     }catch(e){
+       if(current===c&&e.code!=='attempt_changed')toast('Не удалось получить подсказку. Повторите попытку.')
      }finally{button.removeAttribute('aria-busy')}
    }
  })
@@ -2916,14 +2988,51 @@ function draftStatus(c,message,action){
    b.textContent='Разобраться';b.onclick=action;el.append(' ',b)
  }
 }
+function compareExperiment(c){
+ if(c!==current)return
+ const conflict=c.experimentConflict
+ modal('Опыт изменён в другой вкладке',`<p>Ваши изменения не заменили сохранённый опыт. Перед загрузкой сохранённой версии можно скачать свою и позже открыть её через импорт данных.</p>
+ <div class="row"><button id="keepExperiment">Скачать свой опыт</button>
+ <button id="readExperiment">Загрузить сохранённый опыт</button></div>`)
+ $('#keepExperiment').onclick=()=>download(c.unit.id+'-experiment.json',JSON.stringify({
+   unit:c.unit.id,version:course.version,state:c.gesture?.before??c.state
+ }))
+ $('#readExperiment').onclick=async()=>{
+   try{
+     stop();clearTimeout(sceneTimer);sceneAbort?.abort();sceneAbort=null
+     const n=++serial,result=await call('scene',{state:conflict.state},c)
+     if(c!==current||n!==serial)return
+     c.experimentConflict=null
+     c.stateVersion=conflict.stateVersion
+     c.savedState=JSON.stringify(result.state)
+     c.undo=[];$('#undo').disabled=true
+     showResult(c,result)
+     dlg.close()
+   }catch{toast('Не удалось загрузить сохранённый опыт. Повторите попытку.')}
+ }
+}
 function compareDraft(c){
- modal('Две версии черновика',`<p>Прежде чем перечитать изменения, скопируйте нужные данные из своей версии.</p>
+ if(c!==current)return
+ const changed=c.conflict.attempt
+ modal(changed?'Попытка изменилась':'Две версии черновика',`<p>${changed?esc(changed)+' ':''}Прежде чем перечитать изменения, скопируйте нужные данные из своей версии.</p>
  <label>Моя версия<textarea id="mine" rows="6" readonly></textarea></label>
- <label>Сохранённая версия<textarea id="theirs" rows="6" readonly></textarea></label>
- <div class="row"><button id="copyDraft">Скопировать свою</button><button id="readDraft">Перечитать сохранённую</button></div>`)
- $('#mine').value=JSON.stringify(c.pending,null,2);$('#theirs').value=JSON.stringify(c.conflict.draft,null,2)
- $('#copyDraft').onclick=async()=>{await navigator.clipboard.writeText($('#mine').value);toast('Скопировано')}
+  <label ${changed?'hidden':''}>Сохранённая версия<textarea id="theirs" rows="6" readonly></textarea></label>
+  <div class="row"><button id="copyDraft">Скопировать свою</button><button id="readDraft">${changed?'Открыть актуальную попытку':'Перечитать сохранённую'}</button></div>`)
+ const mine=changed?{unit:c.unit.id,state:c.gesture?.before??c.state,draft:c.pending??c.draft}:c.pending
+ $('#mine').value=JSON.stringify(mine,null,2)
+ if(!changed)$('#theirs').value=JSON.stringify(c.conflict.draft,null,2)
+ $('#copyDraft').onclick=async()=>{
+   try{await navigator.clipboard.writeText($('#mine').value);toast('Скопировано')}
+   catch{$('#mine').select();toast('Скопируйте выделенный текст с клавиатуры.')}
+ }
  $('#readDraft').onclick=async()=>{
+   if(changed){
+     clearTimeout(c.draftTimer);clearTimeout(saveTimer)
+     try{sessionStorage.removeItem(draftKey(c))}catch{}
+     current=null
+     location.reload()
+     return
+   }
    if(c.conflict.file){
      const draft={...c.draft,editor:undefined}
      if(c.prep&&draft.editors)delete draft.editors[c.prep.slot]
@@ -2974,8 +3083,9 @@ async function flushDraft(c){
           draftStatus(c,'Черновик сохранён в профиле')
        }
      }
-     return !c.pending
-   }catch{
+     return !c.pending&&!c.conflict
+   }catch(e){
+     if(e.code==='attempt_changed')return false
      draftStatus(c,'Черновик не сохранён. Проверьте соединение.',()=>flushDraft(c))
      return false
    }
