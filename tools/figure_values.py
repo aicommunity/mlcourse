@@ -80,11 +80,11 @@ def expected(name, x):
     if name == "rvm_occams":
         return [log(sqrt(1 + x)), 0.4 / (1 + x)]
     if name == "penalties_four":
-        return [x, math.log1p(x), -math.expm1(-x)]
+        return [x, math.log1p(x * x), 2 * x if x <= 1 else 1 + x * x]
     if name == "svr_tube":
         return [max(0, abs(x) - 0.5), x * x / 2]
     if name == "pn_informativity":
-        return [9 / (9 + x), max(0, 1 - sqrt(x) / 3)]
+        return [9 / (9 + x), 3 - sqrt(x)]
     if name == "cost_complexity":
         return [exp((1 - x) / 4) + c * x for c in (0, 0.04)]
     if name == "laplace_smooth":

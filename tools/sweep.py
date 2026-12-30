@@ -14,6 +14,8 @@ def run():
     rows=[]
     with warnings.catch_warnings():
         warnings.simplefilter('error')
+        # scikit-learn 1.7.x calls numpy.isfortran inside _gradient_boosting; NumPy 2.6 deprecates it.
+        warnings.filterwarnings('ignore', message=r'numpy\.isfortran is deprecated', category=DeprecationWarning)
         for k,m in MODELS.items():
             for seed in range(10):
                 config={n:rng.randrange(len(a[2])) if len(a)==3 else rng.uniform(a[2],a[3])

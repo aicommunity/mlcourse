@@ -12,27 +12,34 @@ def _optimize_core(rng,t,e,eta,mode,shape,noise,batch,u,v,schedule=0,title='Сп
         return np.array([x*(x*x-2) if shape==2 else x,a*y])
     w=np.array([u,v],dtype=float)
     speed=np.zeros(2)
-    path=[w.copy()]
-    history=[]
+    full_path=[w.copy()]
+    full_history=[]
+    frames=[]
     avg=loss(w)
     stochastic=mode in (1,2,3)
     # The 32 terms are eight copies of each sign combination. Their mean is Q.
     # Drawing with replacement keeps E(g)=grad Q and Var(g_j)=noise²/B.
-    for i in range(t+1):
+    for i in range(33):
         g=grad(w)
         avg=.8*avg+.2*loss(w)
         sample=grad(w-eta*.8*speed if mode==3 else w)
         if stochastic:
             sample+=noise*rng.choice([-1.,1.],(32,2))[:batch].mean(0)
-        history.append([i,*w,*g,loss(w),avg,*sample])
+        full_history.append([i,*w,*g,loss(w),avg,*sample])
         diverged=np.linalg.norm(w)>10
         done=diverged or (not (stochastic and noise) and np.linalg.norm(g)<1e-6 and
                           (mode not in (2,3) or np.linalg.norm(speed)<1e-6))
-        if i==t or done:break
+        frames.append((w.copy(),g,avg,sample,speed.copy(),diverged,done))
+        if i==32 or done:break
         speed=(.8*speed if mode in [2,3] else 0)+sample
         if mode==4:speed/=np.array([max(.5,3*w[0]**2-2) if shape==2 else 1,a])+.5
         w=w-(eta*10/(10+i) if schedule else eta)*speed
-        path.append(w.copy())
+        full_path.append(w.copy())
+    limit=len(frames)-1
+    i=min(t,limit)
+    w,g,avg,sample,speed,diverged,done=frames[i]
+    history=full_history[:i+1]
+    path=full_path[:i+1]
     metrics={'Итерация':i,'Q':loss(w),'Норма градиента':np.linalg.norm(g)}
     compare=None
     summary='Высота и цвет задают Q. На виде сверху крест отмечает параметры, стрелка — направление минус точного градиента, нажатие на карту задаёт старт. Оранжевый путь соединяет реальные шаги.'
@@ -77,7 +84,7 @@ def _optimize_core(rng,t,e,eta,mode,shape,noise,batch,u,v,schedule=0,title='Сп
         r'Q=\tfrac14(x^2-2)^2+4y^2' if shape==2 else rf'Q=(x^2+{a}y^2)/2',
         metrics,
         ['Шаг','x','y','∂x','∂y','Q','EMA','g₁ шага','g₂ шага'],history,active=i,focus=w,markers=[[u,v]],clickStart=['u','v'],heat=field(loss,bounds,n=49),continuous=True,
-        stepLimit=i if done else 32,surface=np.array(history)[:,[1,2,5]],comparison=compare,vectorStep=trace,
+        stepLimit=limit,surface=np.array(history)[:,[1,2,5]],comparison=compare,vectorStep=trace,
         lines=[curve('Путь',*np.array(path).T)],links=[[w,w-g/max(1,np.linalg.norm(g))]],**kw)
 
 

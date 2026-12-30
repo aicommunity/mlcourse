@@ -47,13 +47,19 @@ def model_version(key):
 # Tested 0.0.3 / pre-release 0.0.4 state formats. Keep compatibility directional
 # and preserve the original numbers even if a corrected model recalculates them.
 _SNAPSHOT_COMPATIBILITY = {
+    ('01.03', 'adc92d9129d7dbae', '54736fb39c22c0af'),  # fixed clustering stepLimit
     ('01.04', '90e834cae9340276', '2275f76f911a330a'),  # point labels after deletion
-    ('01.05', '956bc721c69dbd25', '0918d07c66a78026'),  # 0.0.3
-    ('01.05', '0849da87014ddc7b', '0918d07c66a78026'),  # collapsed polynomial domain
+    ('01.05', '956bc721c69dbd25', 'b6651ad68c938716'),  # 0.0.3
+    ('01.05', '0849da87014ddc7b', 'b6651ad68c938716'),  # collapsed polynomial domain
+    ('01.05', '0918d07c66a78026', 'b6651ad68c938716'),  # 0.0.4 + training count metric
     ('02.04', 'b437b0378600abc5', 'fcb3b76032fc29e4'),  # 0.0.3
     ('02.04', '9bfd59067d4cb6dc', 'fcb3b76032fc29e4'),  # adaptive neighbor rank
+    ('03.01', 'a07a43cd8a0613bd', 'a2797800efa362e7'),  # divergence stepLimit
     ('04.01', 'b941ad330b3e3134', '91a3f71fde56f897'),  # geometric margin added
     ('04.08', 'c56be1f97cec8f56', '4bc0c3d6d3f79c14'),  # longer prediction grid
+    ('07.02', '007e7c64b8d7acbf', '37adacd947697655'),  # fixed Lloyd stepLimit
+    ('07.08', '6e81630b7c4a2b8f', 'f9ac0a839def8f04'),  # fixed Lloyd stepLimit
+    ('07.09', '2c6dd5471284f062', '45e0fd59a968fa13'),  # fixed pseudo stepLimit
 }
 
 
@@ -371,7 +377,9 @@ class Store:
     def source(self,a):
         p=self.workfile(a)
         text=p.read_text(encoding='utf-8-sig')
-        return dict(text=text,hash=fingerprint(text),path=str(p))
+        slot=a.get('prep')
+        starter=prep.TASKS[slot['item']].template(slot['variant']) if slot else code(a['unit'],a['seed'])
+        return dict(text=text,hash=fingerprint(text),path=str(p),starter=starter)
 
     def save(self,a,text,base):
         with self.lock:
@@ -384,9 +392,26 @@ class Store:
             return self.source(a)
 
     def pin(self,key,label,scene):
+        clean_label=label[:90]
+        state_json=json.dumps(scene['state'])
+        metrics_json=json.dumps(scene['metrics'])
+        eng=model_version(key)
         with self.db() as db:
+            if clean_label=='До прогноза':
+                rows=db.execute('SELECT id,state FROM snapshots WHERE unit=? AND label=? AND engine=?',(key,clean_label,eng)).fetchall()
+                same_ids=[r['id'] for r in rows if json.loads(r['state'])==scene['state']]
+                if same_ids:
+                    db.execute('DELETE FROM snapshots WHERE id IN ('+','.join('?'*len(same_ids))+')',same_ids)
             db.execute('INSERT INTO snapshots(unit,created,label,state,metrics,engine,title,topic) VALUES(?,?,?,?,?,?,?,?)',
-                (key,int(time.time()),label[:90],json.dumps(scene['state']),json.dumps(scene['metrics']),model_version(key),UNITS[key]['title'],topic(key)))
+                (key,int(time.time()),clean_label,state_json,metrics_json,eng,UNITS[key]['title'],topic(key)))
+
+    def unpin(self,key,pin_id):
+        if type(pin_id) is not int:
+            raise ValueError('Выберите сохранённый результат.')
+        with self.db() as db:
+            deleted=db.execute('DELETE FROM snapshots WHERE id=? AND unit=?',(pin_id,key)).rowcount
+        if not deleted:
+            raise ValueError('Сохранённый результат не найден.')
 
     def pins(self,key):
         with self.db() as db:

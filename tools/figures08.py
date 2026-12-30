@@ -34,7 +34,7 @@ def bootstrap_rsm():
         box(490, 78, 194, 92, 'Композиция b₁, …, b_T\nнезависимые ветви\nпараллельное обучение\na(x) = C( 1/T Σ b_t(x) )', GOLD, ORANGE, 12),
         text(587, 198, 'снижение разброса Var(f̄) = σ²(ρ + (1−ρ)/T)', 11, MUTED),
     ]
-    return svg(720, 248, b)
+    return svg(750, 248, b)
 
 
 def gbdt_residuals():

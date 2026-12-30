@@ -421,6 +421,9 @@ class Service:
             if op=='pin':
                 db.pin(key,b['label'],exp.evaluate(b['state']))
                 return dict(pins=db.pins(key))
+            if op=='unpin':
+                db.unpin(key,b.get('id'))
+                return dict(pins=db.pins(key))
             if op=='source':return db.source(a)
             if op=='folder' and os.name=='nt':
                 folder=db.workfile(a).parent

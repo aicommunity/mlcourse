@@ -4,7 +4,7 @@ import {illustrate} from './derivations.js'
 import {frame} from './steps.js'
 import {plotView,snapshotView} from './viewport.js'
 import {esc,num,charts,renderCharts,cartesian,isIsometric,table,color,surface} from './plots.js'
-import {note,enter,apiCall,changeView,pythonBusy,leave,flush,trace,configureJournal} from './journal.js'
+import {note,enter,apiCall,changeView,pythonBusy,leave,flush,trace,configureJournal,beginPrint,finishPrint} from './journal.js'
 import {modeChoice,journalPanel,mountJournal} from './journal-panel.js'
 import {mountEditor,parseTraceback} from './editor.js'
 const $=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)]
@@ -78,7 +78,8 @@ export function paper(s){
 }
 function selfCheck(title,question,answer){
  return `<div class="selfcheck"><strong>${esc(title)}</strong><p>${inline(question)}</p>
- <details class="reason"><summary>Сверить свой ответ</summary><p>${inline(answer)}</p></details></div>`
+ <p class="compact muted">Сформулируйте ответ мысленно, затем откройте разбор.</p>
+ <details class="reason"><summary>Показать ответ и пояснение</summary><p>${inline(answer)}</p></details></div>`
 }
 function derivation(d){
  return `<section class="derivation"><h3>${esc(d.title)}</h3>
@@ -741,11 +742,16 @@ root.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&root.classList.contains('full')&&!document.fullscreenElement)$('#zoom').click()
 })
 
+const PLAY_ICONS={
+ play:'<svg class="play-ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><polygon points="2,1 11,6 2,11" fill="currentColor"/></svg>',
+ pause:'<svg class="play-ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1" width="3" height="10" rx=".7" fill="currentColor"/><rect x="7" y="1" width="3" height="10" rx=".7" fill="currentColor"/></svg>',
+ replay:'<svg class="play-ico" width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M11.5 7A4.5 4.5 0 1 1 10 3.7M10 1.5v2.7H7.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+}
 function playLabel(){
  const el=$('#play')
  if(!el)return
  const end=+$('#step').value>=+$('#step').max
- el.textContent=play?'Ⅱ Пауза':end?'↺ Повтор':'▶ Пуск'
+ el.innerHTML=play?`${PLAY_ICONS.pause}<span>Пауза</span>`:end?`${PLAY_ICONS.replay}<span>Повтор</span>`:`${PLAY_ICONS.play}<span>Пуск</span>`
  el.title=play?'Приостановить':end?'Повторить с начала':'Воспроизвести шаги'
 }
 function stop(){clearInterval(play);play=null;playLabel()}
@@ -756,6 +762,7 @@ function rerender(delay=90,keepView=false){
    if($('#bonusDone'))$('#bonusDone').hidden=true
    if($('#bonusResult'))$('#bonusResult').textContent=''
    if($('#tryBonus'))$('#tryBonus').disabled=true
+   if(c.bonusState){c.bonusState=null;saveDraft(c)}
  }
  clearTimeout(sceneTimer)
  sceneAbort?.abort();sceneAbort=null
@@ -1401,7 +1408,7 @@ function sameResult(a,b){
 function pins(c){
  const box=$('#pins')
  box.hidden=!c.pins.length
- box.innerHTML=`<h3>Сравнение</h3><div class="row"><select id="pinA" aria-label="Первый результат"></select><select id="pinB" aria-label="Второй результат"></select><button id="recover">Восстановить первый</button></div><div id="pinCharts" class="pinCompare"></div><div id="differences"></div>`
+ box.innerHTML=`<h3>Сравнение</h3><div class="row"><select id="pinA" aria-label="Первый результат"></select><select id="pinB" aria-label="Второй результат"></select><button id="recover">Восстановить первый</button><button id="unpin">Удалить первый</button></div><div id="pinCharts" class="pinCompare"></div><div id="differences"></div>`
  if(!c.pins.length)return
  const options=c.pins.map((p,i)=>`<option value="${i}">${esc(p.label)}</option>`).join('')
  $('#pinA').innerHTML=options;$('#pinB').innerHTML='<option value="-1">Текущий</option>'+options
@@ -1445,6 +1452,16 @@ function pins(c){
    if(c!==current||n!==serial)return
    showResult(c,result)
    if(!sameResult(pin,result))toast('Интерактив обновлён. На графике новый расчёт, в сравнении остались сохранённые числа.')
+ }
+ $('#unpin').onclick=async()=>{
+   const idx=+$('#pinA').value,pin=c.pins[idx]
+   if(!pin)return
+   if(!(await uiConfirm('Удалить результат',`Удалить сохранённый результат «${pin.label}» из сравнения?`,'Удалить')))return
+   if(c.demo)c.pins.splice(idx,1)
+   else c.pins=(await call('unpin',{id:pin.id},c)).pins
+   pins(c)
+   if(c.scene)renderMetrics(c,c.scene)
+   toast('Сохранённый результат удалён')
  }
  c.compare=compare;compare()
 }
@@ -1817,8 +1834,10 @@ function editor(c){
  const u=c.unit,required=u.tasks.find(q=>q.codeRequired)
  // In a lesson the editor sits inside the practice page: in the warm-up or under the required task.
  const host=c.demo?$('#code'):$('#pythonBox')
- const guided=u.example&&!u.reading.code&&!required&&!c.demo
- const original=guided?u.example.code:u.reading.code
+ const isTemplate=Boolean(required||u.lab)
+ const guided=u.example&&!u.reading.code&&!required&&!c.demo&&!u.lab
+ const original=c.prep?null:isTemplate?(c.source?.starter??null):(guided?u.example.code:u.reading.code)
+ const origLabel=isTemplate?'Исходный шаблон':'Исходный пример'
  const intro=c.prep?'':c.demo?'<p>'+inline(u.reading.python||u.reading.guide||u.reading.result)+'</p>':
    u.lab?'':required?'<p>В функции solve замените None выражением через аргументы. При запуске проверим ещё три набора значений.</p>':
    guided?`<p>${esc(u.example.story)} ${esc(u.example.question)}</p><p>Оцените результат, затем запустите программу. Измените одно исходное число и проверьте, как оно влияет на результат.</p>`:
@@ -1826,12 +1845,12 @@ function editor(c){
  host.innerHTML=`${intro}
  <textarea id="source" class="code" spellcheck="false" wrap="off" aria-label="Программа Python" ${c.demo?'readonly':'aria-describedby="editorTabHint"'}></textarea>
  ${c.demo?'':'<small id="editorTabHint">Tab вставляет отступ. Чтобы выйти из редактора, нажмите Esc, затем Tab.</small>'}
- ${c.demo?'':`<div id="codeActions" class="row"><button id="run" class="primary">▶ Запустить</button>${c.prep?'<button id="assess">Проверить задачу</button>':u.lab?'<button id="assess">Проверить функцию</button>':''}<button id="halt" disabled>Стоп</button><button id="save">Сохранить</button><button id="reload">Перечитать</button><button id="folder">Папка</button><button id="selectEdit">К правке</button>${original?`<button id="originalCode" hidden>Исходный пример</button>`:``}</div>
+ ${c.demo?'':`<div id="codeActions" class="row"><button id="run" class="primary">▶ Запустить</button>${c.prep?'<button id="assess">Проверить задачу</button>':u.lab?'<button id="assess">Проверить функцию</button>':''}<button id="halt" disabled>Стоп</button><button id="save">Сохранить</button><button id="reload">Перечитать</button><button id="folder">Папка</button><button id="selectEdit">К правке</button>${original?`<button id="originalCode" hidden>${origLabel}</button>`:``}</div>
  <small id="file"></small><p class="compact">Программа выполняется с вашими правами на этом компьютере. Запускайте только знакомый код. Лимит ${c.runTimeLimit} с.</p>
  <pre class="script" id="console" role="status">Здесь появится результат запуска.</pre>
  <div id="tracebackBar" class="tb-bar" hidden></div>
  <div id="labPlots" hidden></div>
- <div class="row"><button id="outputFolder" hidden>Файлы запуска</button></div>
+ <div class="row outputActions"><button id="outputFolder" hidden>Файлы запуска</button></div>
  ${guided?`<details class="reason"><summary>Сверить исходный расчёт</summary><p>${esc(u.example.reason)} Для исходных чисел получается ${esc(u.example.answer)}.</p></details>`:''}`}`
  const area=$('#source')
  area.value=c.source.text
@@ -1851,7 +1870,8 @@ function editor(c){
  }
  area.addEventListener('input',update);update()
  if(original)$('#originalCode').onclick=async()=>{
-   if(!(await uiConfirm('Исходный пример','Вернуть исходный пример в редактор? При запуске или сохранении он заменит вашу программу на диске.','Вернуть')))return
+   const msg=isTemplate?'Вернуть исходный шаблон задачи в редактор? При запуске или сохранении он заменит вашу программу на диске.':'Вернуть исходный пример в редактор? При запуске или сохранении он заменит вашу программу на диске.'
+   if(!(await uiConfirm(origLabel,msg,'Вернуть')))return
    area.value=original;area.dispatchEvent(new Event('input',{bubbles:true}))
  }
  const select=()=>{
@@ -2035,7 +2055,7 @@ function tasks(c){
    ${commonStory?'':`<p class="taskStory">${esc(q.story)}</p>`}<p><strong>${esc(q.question)}</strong>${i===1?' Объясните себе, чем определяется результат. При желании запишите объяснение в наблюдениях.':''}</p>
    ${q.answerSpec?.label?`<p class="compact">${esc(q.answerSpec.label)}</p>`:''}
    ${q.codeRequired?'<div id="pythonBox"></div>':''}<div class="row">
-   ${q.codeRequired?`<small id="codeStatus">${c.codePassed?'Есть сохранённый результат. Проверьте ответы.':'Запустите программу для этого варианта.'}</small>`:`<label class="numberAnswer">Ответ ${i+1}<input id="answer${i}" aria-label="Ответ ${i+1}" aria-describedby="precision${i}" placeholder="Число" value="${esc(a.answers[i]??'')}"><small id="precision${i}">Дробный ответ можно округлить до 4 знаков после запятой. Подойдут точка и запятая.</small></label>`}
+   ${q.codeRequired?`<small id="codeStatus">${c.codePassed?'Есть сохранённый результат. Проверьте ответы.':'Запустите программу для этого варианта.'}</small>`:`<label class="numberAnswer">Ваш ответ<input id="answer${i}" aria-label="Ответ ${i+1}" aria-describedby="precision${i}" placeholder="Число" value="${esc(a.answers[i]??'')}"><small id="precision${i}">Дробный ответ можно округлить до 4 знаков после запятой. Подойдут точка и запятая.</small></label>`}
    <button data-review="${i}">Проверить</button><button data-hint="${i}">Подсказка</button></div><div id="hint${i}"></div><div id="result${i}" role="status"></div></div>`).join('')+
    (u.choices||[]).map((q,i)=>`<div class="task choice"><h3>${4+i} · Выберите ответ</h3><p><strong>${inline(q.question)}</strong></p><div class="stack">${q.options.map((o,j)=>`<label><input type="radio" name="choice${i}" value="${j}" ${String(a.answers['c'+i])===String(j)?'checked':''}><span>${inline(o)}</span></label>`).join('')}</div><button data-review="${u.tasks.length+i}">Проверить</button><div id="why${i}" role="status"></div></div>`).join('')+
    `<button class="primary" id="submit">Проверить всё и сохранить результат</button><div id="afterCheck" role="status"></div></section>
@@ -2413,7 +2433,11 @@ async function report(){
  }
  $('#reportOptions').onchange=refresh
  $('#reportRetry').onclick=refresh
- $('#print').onclick=()=>{if(ready)window.print()}
+ $('#print').onclick=()=>{
+   if(!ready)return
+   beginPrint()
+   try{window.print()}finally{finishPrint()}
+ }
  $('#json').onclick=()=>{if(ready)download('MLCourse.json',JSON.stringify({version:course.version,...ready.data},(k,v)=>k==='figure'?undefined:v,2))}
  $('#html').onclick=async()=>{
    const snapshot=ready
@@ -2605,7 +2629,11 @@ async function predict(c){
     c.undo.push(originalState);$('#undo').disabled=false
     c.pinScenes?.set(JSON.stringify(beforeScene.state),beforeScene)
     c.pinScenes?.set(JSON.stringify(future.state),future)
-    if(c.demo)c.pins.unshift({state:structuredClone(beforeScene.state),label:'До прогноза',metrics:beforeScene.metrics})
+    if(c.demo){
+      const key=JSON.stringify(beforeScene.state)
+      c.pins=c.pins.filter(p=>!(p.label==='До прогноза'&&JSON.stringify(p.state)===key))
+      c.pins.unshift({state:structuredClone(beforeScene.state),label:'До прогноза',metrics:beforeScene.metrics})
+    }
     else c.pins=(await call('pin',{label:'До прогноза',state:beforeScene.state},c)).pins
     if(!panel.isConnected||n!==c.challenge)return
     pins(c);showResult(c,future)
@@ -2871,8 +2899,20 @@ function bonus(c,q){
  const heading=q.live?'Дополнительно · проверьте свои настройки':'Дополнительная задача'
  host.insertAdjacentHTML('beforeend',`<div class="note" id="bonus"><div class="row spread"><strong>${heading}</strong><span id="bonusDone" class="bonusDone" hidden>Выполнено ✓</span></div><p style="white-space:pre-line">${esc(q.prompt)}</p>${controls}
  <button id="tryBonus">${q.live?'Проверить настройки':'Сверить решение'}</button><p id="bonusResult" role="status"></p></div>`)
+ const readValues=()=>all(q.options?'#bonus input:checked':'#bonus input').map(x=>x.value)
+ if(!q.live){
+   const onEdit=()=>{
+     if($('#bonusDone'))$('#bonusDone').hidden=true
+     if($('#bonusResult')){$('#bonusResult').textContent='';$('#bonusResult').className=''}
+     const vals=readValues()
+     c.bonusState=vals.some(v=>v!=='')?{values:vals}:null
+     saveDraft(c)
+   }
+   $('#bonus').addEventListener('input',onEdit)
+   $('#bonus').addEventListener('change',onEdit)
+ }
  $('#tryBonus').onclick=async()=>{
-    const values=all(q.options?'#bonus input:checked':'#bonus input').map(x=>x.value)
+    const values=readValues()
     const version=serial
     const result=await call('transfer',{values,state:c.state})
     if(current!==c||q.live&&version!==serial)return
@@ -2880,6 +2920,8 @@ function bonus(c,q){
     target.textContent=(result.correct?'Верно. ':'Пока не получилось. ')+result.why
     target.className=result.correct?'feedback':'feedback bad'
     if($('#bonusDone'))$('#bonusDone').hidden=!result.correct
+    c.bonusState=q.live?{passed:Boolean(result.correct),why:result.why||'',state:structuredClone(c.state)}:{values,passed:Boolean(result.correct),why:result.why||''}
+    saveDraft(c)
  }
 }
 
@@ -3049,7 +3091,7 @@ function saveDraft(c){
  if(c!==current||!c?.owner||!c.attempt?.id)return
  const answers=Object.fromEntries(all('#tasks input[id^=answer]').map(el=>[el.id,el.value]))
  const picks=all('#tasks input[type=radio]:checked').map(el=>[el.name,el.value])
- const draft={answers,picks,note:$('#note')?.value??c.attempt.note,labSummary:c.unit.lab?readLabSummary():null}
+ const draft={answers,picks,note:$('#note')?.value??c.attempt.note,labSummary:c.unit.lab?readLabSummary():null,...(c.bonusState?{bonus:c.bonusState}:{})}
  if(c.prep){
    const slot=c.prep.slot
    draft.editors={...(c.pending||c.draft)?.editors}
@@ -3135,6 +3177,27 @@ function resumeView(c){
  if(v)c.positions=v.positions
  for(const [name,value] of (src.picks||[])){const el=all('#tasks input[type=radio]').find(el=>el.name===name&&el.value===value);if(el)el.checked=true}
  if(draft?.labSummary)restoreLabDraft(draft.labSummary,course.labForms[c.unit.id])
+ if(draft?.bonus&&$('#bonus')&&c.unit.bonus){
+   const b=draft.bonus,q=c.unit.bonus
+   const showOutcome=()=>{
+     if(typeof b.passed!=='boolean')return
+     const target=$('#bonusResult')
+     if(target){target.textContent=(b.passed?'Верно. ':'Пока не получилось. ')+(b.why||'');target.className=b.passed?'feedback':'feedback bad'}
+     if($('#bonusDone'))$('#bonusDone').hidden=!b.passed
+   }
+   if(!q.live){
+     if(q.count&&Array.isArray(b.values))all('#bonus input').forEach((el,i)=>{if(b.values[i]!=null)el.value=b.values[i]})
+     if(q.options&&b.values?.length){
+       const pick=all('#bonus input[name="variant"]').find(el=>el.value===String(b.values[0]))
+       if(pick)pick.checked=true
+     }
+     showOutcome()
+     c.bonusState=structuredClone(b)
+   }else if(b.state&&JSON.stringify(b.state)===JSON.stringify(c.state)){
+     showOutcome()
+     c.bonusState=structuredClone(b)
+   }
+ }
  if(draft?.note!=null&&$('#note')&&draft.note!==c.attempt.note){
    $('#note').value=draft.note;c.attempt.note=draft.note
    if($('#labNoteCount'))$('#labNoteCount').textContent=`${draft.note.trim().length} / 50 знаков`
