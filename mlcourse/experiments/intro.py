@@ -194,20 +194,21 @@ def tasks(rng,t,e,kind,theta,k):
             links=[[[a,b],[a,v]] for a,b,v in zip(x,y,p)],lines=[curve('Модель',grid,wb[0]*grid+wb[1])],axes=['Признак x','Ответ y'],stepLimit=0)
     from scipy.spatial.distance import cdist
     centers=X[[0,25,45,55][:k]].copy()
-    done=False
-    it=0
-    for it in range(t+1):
+    frames=[]
+    for it in range(7):
         lab=cdist(X,centers).argmin(1)
+        frames.append((it,centers.copy(),lab))
         next_c=np.array([X[lab==j].mean(0) if (lab==j).any() else centers[j] for j in range(k)])
-        done=np.allclose(next_c,centers,rtol=0,atol=1e-10)
-        if it==t or done:break
+        if it==6 or np.allclose(next_c,centers,rtol=0,atol=1e-10):break
         centers=next_c
+    limit=len(frames)-1
+    it,centers,lab=frames[min(t,limit)]
     inertia=float(np.sum((X-centers[lab])**2))
     return scene('Кластеризация','Меток нет: цвет точки выдан алгоритмом, а не учителем. Шаг выполняет одну итерацию k-средних (лекция 07). Сравните разбиения на 2, 3 и 4 группы: какое «правильное», данные сами не говорят.',
         r'\sum_{i}\|x_i-\mu_{a(x_i)}\|^2\to\min',{'Групп':k,'Сумма квадратов':inertia,'Итераций':it},
         ['x₁','x₂','Группа'],[[*p,int(g)+1] for p,g in zip(X,lab)],classNames=[f'Группа {j+1}' for j in range(k)],
         points=np.c_[X,lab],centers=centers,heat=field(lambda u:((u[:,None]-centers)**2).sum(2).argmin(1)),
-        stepLimit=it if done else 6)
+        stepLimit=limit)
 
 
 @register('01.04',5,True, view=('Представление',0,['Прямая и остатки','Признаки x, x², 1','Признаки x, sin x, 1','Классификация: отступ']),slope=('Наклон',.8,-1,2.5,.05),b=('Сдвиг',.2,-2,3,.1),noise=('Выброс',0,-4,4,.2))
@@ -291,7 +292,7 @@ def _cardio_fits():
     return out
 
 
-@register('01.05',9,True,sweep='M',M=('Степень M',0,0,9,1),task=('Задача',0,['Регрессия · синус','Классификация · пульс и гемоглобин']),n=('Число примеров',10,10,100,1),noise=('Шум',.3,0,1,.05),truth=('Истинная зависимость',0,['Скрыта','Показать']),sample=('Выборка',0,['Учебная','Случайная по варианту']),final=('Итоговая проверка',0,['Скрыта','Открыть после выбора']))
+@register('01.05',9,True,sweep='M',M=('Степень M',0,0,9,1),task=('Задача',0,['Регрессия · синус','Классификация · пульс и гемоглобин']),n=('Базовых примеров',10,10,100,1),noise=('Шум',.3,0,1,.05),truth=('Истинная зависимость',0,['Скрыта','Показать']),sample=('Выборка',0,['Учебная','Случайная по варианту']),final=('Итоговая проверка',0,['Скрыта','Открыть после выбора']))
 def generalize(rng,t,e,M,task,n,noise,truth,sample,final):
     degrees=np.arange(10)
     if task==1:
@@ -334,13 +335,20 @@ def generalize(rng,t,e,M,task,n,noise,truth,sample,final):
     all_pts=np.r_[np.c_[tx,ty,np.zeros(len(tx))],np.c_[u[::10],val[::10],np.ones(20)]]
     all_ids=train_ids+[1000+j for j in range(20)]
     summary='Шаг или клик на нижнем графике меняет степень M. Синие точки можно двигать и добавлять прямо на графике. Оранжевые квадраты образуют проверочную выборку. Рост ошибки валидации при падении ошибки обучения указывает на переобучение.'
+    added=sum(1 for k,v in train_edits.items() if v is not None and int(k)>=n)
+    deleted=sum(1 for k,v in train_edits.items() if v is None and int(k)<n)
+    if added or deleted:
+        parts=[f'базовая сетка {n}']
+        if added:parts.append(f'+{added}')
+        if deleted:parts.append(f'−{deleted}')
+        summary+=f' Сейчас обучающих точек: {len(tx)} ({", ".join(parts)}).'
     if collapsed:
         summary+=(' Все x совпадают.' if span==0 else ' Значения x почти совпадают. Для устойчивости считаем их одинаковыми.')
         summary+=' При M ≥ 1 коэффициенты по одному x нельзя определить однозначно. Показано постоянное решение, равное среднему y обучающих точек. Раздвиньте точки по горизонтали.'
     elif deficient:
         summary+=f' При M ≥ {deficient[0]} коэффициенты по этим точкам нельзя определить однозначно. Показано одно из решений. Добавьте точки с разными x или уменьшите степень.'
     return scene('От константы к полиному',summary,
-        rf'y(x,w)=\sum_{{j=0}}^{{{M}}}w_jx^j',{'MSE обучения':scores[M][1],'MSE валидации':scores[M][2],'Контроль без шума':np.mean((m(test)-f(test))**2) if final else 'скрыт'},
+        rf'y(x,w)=\sum_{{j=0}}^{{{M}}}w_jx^j',{'Обучающих точек':len(tx),'MSE обучения':scores[M][1],'MSE валидации':scores[M][2],'Контроль без шума':np.mean((m(test)-f(test))**2) if final else 'скрыт'},
         ['Степень','Обучение','Валидация'],scores,activeRow=M,classNames=['Обучение','Валидация'],points=all_pts,ids=all_ids,editableCount=len(tx),regression=True,
         comparison=dict(title='Средняя квадратичная ошибка по степени полинома',lines=[curve('Обучение',degrees,train),curve('Валидация',degrees,valid)],
                         bounds=[0,9,0,min(max(1e-6,max(train),max(valid)),4)*1.06],axes=['Степень M','MSE'],cursor=M,cursorParam='M',focus=[M,valid[M]],markers=[[M,train[M]]]),

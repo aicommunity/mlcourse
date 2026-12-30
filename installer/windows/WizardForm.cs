@@ -717,12 +717,16 @@ namespace MLCourse.Setup
                 + "• Данные — " + (s.Installed.AllUsers ? "Документы каждого пользователя" : user) + "\n"
                 + "• Python — " + (s.Installed.Mode=="own"?"встроенный":"отдельное виртуальное окружение") + "\n\n"
                 + "Открыть курс можно через меню «Пуск». После закрытия вкладки значок ML Course остаётся в области уведомлений, "
-                + "иногда под стрелкой рядом с часами. Для выхода выберите «Завершить»."
+                + "иногда под стрелкой рядом с часами. Для выхода выберите «Завершить».\n"
+                + "Нажмите «Готово», чтобы закрыть установщик."
                 + (plan == null || plan.ResetMessage == null ? "" : "\n" + plan.ResetMessage), 0);
             chkLaunch = Below(Place(new CheckBox { Text = "Открыть интерактивный курс", AutoSize = true, Checked = !s.Options.Passive }, 0, 0), done, 16);
             next.Text = "Готово";
             back.Enabled = false;
             cancel.Enabled = false;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            next.Focus();
         }
 
         static void TryStart(string exe, string args)

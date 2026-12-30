@@ -90,7 +90,7 @@ def pn_pareto():
         arrow(ox - 10, oy, ox + pw + 18, oy),
         arrow(ox, oy + 10, ox, oy - ph - 18),
         text(ox + pw + 14, oy + 18, 'p (своих)', 11.5, INK, 'end', '600'),
-        text(ox - 8, oy - ph - 10, 'n (чужих)', 11.5, INK, 'end', '600'),
+        text(ox + 8, oy - ph - 10, 'n (чужих)', 11.5, INK, 'start', '600'),
         # Random rule line n/p = N/P = 0.5
         f'<line x1="{X(0):.1f}" y1="{Y(0):.1f}" x2="{X(100):.1f}" y2="{Y(50):.1f}" stroke="{MUTED}" stroke-dasharray="4 4" stroke-width="1.3"/>',
         text(X(74), Y(43), 'случайное (n/p = N/P)', 10.5, MUTED, 'start'),
@@ -112,7 +112,7 @@ def pn_pareto():
         b.append(f'<circle cx="{X(p):.1f}" cy="{Y(n):.1f}" r="5.2" fill="{GOLD}" stroke="{ORANGE}" stroke-width="1.8"/>')
 
     b += [
-        text(X(82), Y(2.2), 'ε,δ-область', 11, GREEN, 'middle', '600'),
+        text(X(99), Y(1.5), 'ε,δ-область', 11, GREEN, 'end', '600'),
         box(478, 22, 206, 62, 'Плоскость (p, n):\nхорошие правила — справа внизу\n(много своих, мало чужих)', '#fff', LINE, 11.5),
         box(478, 98, 206, 66, 'Парето-фронт (оранжевый):\nнельзя одновременно увеличить p\nи уменьшить n без потерь', GOLD, ORANGE, 11.5),
         box(478, 178, 206, 66, 'ε,δ-закономерность:\nдоля ошибок E_c = n/(p+n) ≤ ε\nполнота D_c = p/(P+N) ≥ δ', SKY, GREEN, 11.5),
@@ -153,8 +153,8 @@ def entropy_gini():
         ly = 50 + idx * 42
         b.append(f'<line x1="468" y1="{ly}" x2="496" y2="{ly}" stroke="{col}" stroke-width="{lw}"{da}/>')
         b.append(text(504, ly + 4, label, 11.5, INK, 'start'))
-    b.append(box(468, 172, 232, 64, 'Обе меры равны 0 у чистого узла\nи 1 при равных долях (q = 0,5).\nСтрогая вогнутость даёт Gain > 0', SKY, GREEN, 11.5))
-    return svg(715, 260, b)
+    b.append(box(468, 172, 268, 64, 'Обе меры равны 0 у чистого узла\nи 1 при равных долях (q = 0,5).\nСтрогая вогнутость даёт Gain > 0', SKY, GREEN, 11.5))
+    return svg(755, 260, b)
 
 
 def tree_partition():

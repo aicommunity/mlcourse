@@ -25,19 +25,25 @@ def lloyd(rng,t,e,k,shape,labels,start,compare):
     mu=x[init].copy()
     for i in range(k):
         if e.get(str(-1-i)):mu[i]=e[str(-1-i)][:2]
-    log=[]
-    for i in range(t+1):
+    full_log=[]
+    frames=[]
+    for i in range(13):
         dist=cdist(x,mu)
         z=dist.argmin(1)
         z[marked]=y[marked]
         objective=np.sum((x-mu[z])**2)
-        log.append([i,objective,*np.bincount(z,minlength=k)])
+        full_log.append([i,objective,*np.bincount(z,minlength=k)])
         next_mu=mu.copy()
         for j in range(k):
             if (z==j).any():next_mu[j]=x[z==j].mean(0)
+        frames.append((z,objective,mu.copy(),next_mu.copy()))
         stable=np.allclose(next_mu,mu,rtol=0,atol=1e-10)
-        if i==t or (stable and not compare):break
+        if i==12 or (stable and not compare):break
         mu=next_mu
+    limit=len(full_log)-1
+    step=min(t,limit)
+    z,objective,mu,next_mu=frames[step]
+    log=full_log[:step+1]
     p=cdist(x,x)
     same=z[:,None]==z
     mask=np.triu(np.ones_like(p,dtype=bool),1)
@@ -71,7 +77,7 @@ def lloyd(rng,t,e,k,shape,labels,start,compare):
         historyTable=dict(title='Центры до и после усреднения по текущим группам',
                           columns=['Группа','Точек','x сейчас','y сейчас','x далее','y далее'],
                           rows=[[j+1,int((z==j).sum()),*mu[j],*next_mu[j]] for j in range(k)],active=-1),
-        stepLimit=len(log)-1 if stable and not compare else 12,comparison=secondary,**cloud(x,z,ids,heat=field(lambda u:cdist(u,mu).argmin(1)),centers=mu,originalLabels=y,clusterMode=True,activeRow=len(log)-1,emphasis=np.isin(np.arange(len(y)),marked).astype(int),links=list(zip(x,mu[z]))))
+        stepLimit=limit,comparison=secondary,**cloud(x,z,ids,heat=field(lambda u:cdist(u,mu).argmin(1)),centers=mu,originalLabels=y,clusterMode=True,activeRow=len(log)-1,emphasis=np.isin(np.arange(len(y)),marked).astype(int),links=list(zip(x,mu[z]))))
 
 
 @register('07.04',51,eps=('Радиус ε',.65,.1,2,.05),m=('Минимум точек',4,2,12,1),shape=('Данные',1,['Облака','Луны','Раздельные луны']))
@@ -150,8 +156,9 @@ def pseudo(rng,t,e,mode,thr,n,flip):
         a=np.flatnonzero(y==j)[:n//2];seen[a]=j
     if flip:seen[np.flatnonzero(seen>=0)[0]]^=1
     original=seen>=0
-    history=[]
-    for i in range(t+1):
+    full_history=[]
+    frames=[]
+    for i in range(11):
         known=seen>=0
         scores=[]
         for cols in [[0,1],[0],[1]]:
@@ -159,10 +166,15 @@ def pseudo(rng,t,e,mode,thr,n,flip):
             scores.append(w@(2*seen[known]-1)/w.sum(1))
         s=[scores[0],scores[1+(i%2)],np.mean(scores,0)][mode]
         candidates=np.flatnonzero((~known)&(abs(s)>thr))
-        history.append([i,sum(known),sum(known&~original&(y!=seen)),len(candidates)])
-        if t==i or not len(candidates):break
+        full_history.append([i,sum(known),sum(known&~original&(y!=seen)),len(candidates)])
+        frames.append((seen.copy(),known.copy(),s,candidates))
+        if i==10 or not len(candidates):break
         take=candidates[np.argsort(-abs(s[candidates]))[:4]]
         seen[take]=(s[take]>0).astype(int)
+    limit=len(full_history)-1
+    step=min(t,limit)
+    seen,known,s,candidates=frames[step]
+    history=full_history[:step+1]
     order=np.argsort(np.where(original,2,known.astype(int)),kind='stable')
     pending=np.flatnonzero(~known)
     pending=pending[np.argsort(-abs(s[pending]))]
@@ -171,7 +183,7 @@ def pseudo(rng,t,e,mode,thr,n,flip):
         historyTable=dict(title='Оставшиеся точки по убыванию перевеса · до ограничения в четыре объекта',
                           columns=['№','Голос A','Голос B','Перевес','Проходит порог'],
                           rows=[[j+1,(1-s[j])/2,(1+s[j])/2,abs(s[j]),('B' if s[j]>0 else 'A') if abs(s[j])>thr else 'нет'] for j in pending],active=-1),
-        axes=['Признак 1','Признак 2'],stepLimit=i if not len(candidates) else 10,classNames=['A','B'],points=np.c_[x,seen][order],ids=order,emphasis=original[order].astype(int),activeRow=i)
+        axes=['Признак 1','Признак 2'],stepLimit=limit,classNames=['A','B'],points=np.c_[x,seen][order],ids=order,emphasis=original[order].astype(int),activeRow=step)
 
 
 def semi(rng,t,e,mode,strength,target,subgroup):

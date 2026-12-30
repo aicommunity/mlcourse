@@ -242,8 +242,8 @@ def penalties_l1_l2_sfm_rfm():
     curves = [
         ('L2: ½ w² (гладкий в 0, группировка)', l2, MUTED, '6 4', 2.0),
         ('L1 (LASSO): μ|w| (излом в 0 → нули)', l1, GREEN, '', 2.4),
-        ('SFM: 2μ|w| / (μ²+w²) (склейка в |w|=μ)', sfm, INK, '', 2.3),
-        ('RFM: ln(1+μw²) (невыпуклый, острый пик)', rfm, ORANGE, '', 2.4),
+        ('SFM: 2μ|w| при |w|≤μ, иначе μ²+w²', sfm, INK, '', 2.3),
+        ('RFM: ln(1+μw²) (невыпуклый, к плато)', rfm, ORANGE, '', 2.4),
     ]
     for idx, (label, vals, col, dash, lw) in enumerate(curves):
         pts = [(X(wi), Y(vi)) for wi, vi in zip(w, vals) if vi <= 3.7]
@@ -256,8 +256,8 @@ def penalties_l1_l2_sfm_rfm():
     for sgn in [-1, 1]:
         b.append(f'<circle cx="{X(sgn * mu):.1f}" cy="{Y(2.0 * mu * mu):.1f}" r="3.8" fill="{GOLD}" stroke="{INK}" stroke-width="1.2"/>')
     b.append(text(X(mu) + 6, Y(2 * mu * mu) + 12, 'стык |w|=μ', 10.5, INK, 'start'))
-    b.append(text(592, 240, 'излом в 0 даёт точный отбор признаков', 11, MUTED))
-    return svg(735, 270, b)
+    b.append(text(615, 240, 'излом в 0 даёт точный отбор признаков', 11, MUTED))
+    return svg(780, 270, b)
 
 
 def svr_tube():

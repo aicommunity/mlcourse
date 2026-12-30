@@ -31,13 +31,17 @@ BOX=(-1.25,3.25,0.,4.5)
 def two_views(rng,t,e,eta,w0,b0):
     x,y=line_data()
     w=np.array([w0,b0],float)
-    path=[w.copy()];rows=[]
-    for i in range(t+1):
+    full_path=[w.copy()];full_rows=[]
+    for i in range(41):
         g=mse_grad(x,y,*w)
-        rows.append([i,w[0],w[1],g[0],g[1],mse(x,y,*w)])
-        if i==t or np.abs(w).max()>50:break
+        full_rows.append([i,w[0],w[1],g[0],g[1],mse(x,y,*w)])
+        if i==40 or np.abs(w).max()>50:break
         w=w-eta*g
-        path.append(w.copy())
+        full_path.append(w.copy())
+    limit=len(full_rows)-1
+    step=min(t,limit)
+    path=full_path[:step+1];rows=full_rows[:step+1]
+    w=path[-1]
     Q=lambda z:np.array([mse(x,y,a,b) for a,b in z])
     best=np.polyfit(x,y,1)
     grid=np.linspace(0,6,2)
@@ -52,7 +56,7 @@ def two_views(rng,t,e,eta,w0,b0):
     return scene('Две проекции одного спуска',f'Вверху видны линии уровня Q(w, b) и путь спуска в пространстве параметров. Внизу для текущей пары параметров показаны прямая и остатки. 12 измерений, x от 1 до 5. Минимум МНК: w = {best[0]:.3f}, b = {best[1]:.3f}.',
         r'Q(w,b)=\frac1n\sum_{i=1}^n(wx_i+b-y_i)^2,\qquad (w,b):=(w,b)-\eta\nabla Q',
         {'Итерация':len(rows)-1,'Q':rows[-1][5],'Наклон w':w[0],'Сдвиг b':w[1],'Норма градиента':float(np.linalg.norm(g))},
-        ['Шаг','w','b','∂Q/∂w','∂Q/∂b','Q'],rows,active=len(rows)-1,
+        ['Шаг','w','b','∂Q/∂w','∂Q/∂b','Q'],rows,active=len(rows)-1,stepLimit=limit,
         axes=['Наклон w','Сдвиг b'],bounds=list(BOX),heat=field(Q,BOX,n=49),continuous=True,focus=list(w),markers=[list(best),[w0,b0]],clickStart=['w0','b0'],
         lines=[curve('Путь',*np.array(path).T)],links=[[w,w-g/max(1,np.linalg.norm(g))]],
         comparison=dict(title='Те же параметры на данных: прямая a(x) = wx + b и остатки',axes=['x','y'],bounds=[0,6,-1,7],

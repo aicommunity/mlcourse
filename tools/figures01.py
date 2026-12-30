@@ -89,15 +89,15 @@ def memorize():
                                        ('Обобщение: гладкая кривая', np.linspace(0, 1, 100), np.polynomial.Polynomial.fit(x, y, 3)(np.linspace(0, 1, 100)))]):
         ox = 20+k*330
         X = lambda u: ox+20+u*270
-        Y = lambda v: 110-v*70
-        b.append(f'<rect x="{ox}" y="20" width="310" height="190" rx="8" fill="#fff" stroke="{LINE}"/>')
-        b.append(text(ox+155, 15, title, 13, INK))
+        Y = lambda v: 124-v*58
+        b.append(f'<rect x="{ox}" y="30" width="310" height="188" rx="8" fill="#fff" stroke="{LINE}"/>')
+        b.append(text(ox+155, 20, title, 13, INK, weight='600'))
         t = np.linspace(0, 1, 100)
         b.append('<polyline fill="none" stroke="%s" stroke-dasharray="4 4" stroke-width="1.3" points="%s"/>' % (MUTED, ' '.join(f'{X(u):.1f},{Y(np.sin(2*np.pi*u)):.1f}' for u in t)))
         b.append('<polyline fill="none" stroke="%s" stroke-width="2.2" points="%s"/>' % (ORANGE, ' '.join(f'{X(u):.1f},{Y(v):.1f}' for u, v in zip(xs, ys))))
         b += [f'<circle cx="{X(u):.1f}" cy="{Y(v):.1f}" r="4.5" fill="{GREEN}"/>' for u, v in zip(x, y)]
-    b.append(text(345, 228, 'пунктир — закономерность sin 2πx, точки — 10 измерений с шумом', 12))
-    return svg(680, 235, b)
+    b.append(text(345, 238, 'пунктир — закономерность sin 2πx, точки — 10 измерений с шумом', 12))
+    return svg(680, 248, b)
 
 
 def fit_predict():
@@ -118,7 +118,7 @@ def u_curve():
     train = .85*np.exp(-.45*m)+.02
     test = .85*np.exp(-.45*m)+.012*m**1.9/3+.08
     b = [f'<path d="M60 20L60 200L560 200" stroke="{INK}" fill="none" stroke-width="1.3"/>',
-         text(310, 228, 'Сложность модели (степень M)', 13, INK), text(30, 110, 'Ошибка', 13, INK),
+         text(310, 238, 'Сложность модели (степень M)', 13, INK), text(30, 110, 'Ошибка', 13, INK),
          f'<rect x="{X(0)}" y="20" width="{X(2)-X(0)}" height="180" fill="{SKY}" opacity=".6"/>',
          f'<rect x="{X(6)}" y="20" width="{X(9)-X(6)}" height="180" fill="{GOLD}" opacity=".45"/>',
          text((X(0)+X(2))/2, 38, 'недообучение', 12, GREEN), text((X(6)+X(9))/2, 38, 'переобучение', 12, ORANGE)]
@@ -128,7 +128,7 @@ def u_curve():
     k = m[np.argmin(test)]
     b.append(f'<path d="M{X(k):.1f} 20L{X(k):.1f} 200" stroke="{MUTED}" stroke-dasharray="4 4"/>')
     b.append(text(X(k), 215, 'M*', 12, INK))
-    return svg(660, 240, b)
+    return svg(660, 250, b)
 
 
 def hypothesis_errors():
@@ -136,8 +136,9 @@ def hypothesis_errors():
     b = [f'<rect x="10" y="10" width="420" height="260" rx="8" fill="#fff" stroke="{LINE}"/>',
          f'<ellipse cx="190" cy="140" rx="120" ry="85" fill="{SKY}" stroke="{GREEN}" stroke-width="2"/>',
          f'<ellipse cx="250" cy="140" rx="115" ry="80" fill="none" stroke="{ORANGE}" stroke-width="2" stroke-dasharray="6 4"/>',
-         text(110, 40, 'истинная область основного класса', 12, GREEN), text(330, 255, 'гипотеза модели', 12, ORANGE)]
-    pts = rng.uniform([20, 20], [420, 260], (160, 2))
+         text(24, 32, 'истинная область основного класса', 12, GREEN, 'start', '600'),
+         text(416, 256, 'гипотеза модели', 12, ORANGE, 'end', '600')]
+    pts = rng.uniform([22, 48], [418, 232], (160, 2))
     for x, y in pts:
         inside = ((x-190)/120)**2+((y-140)/85)**2 < 1
         hyp = ((x-250)/115)**2+((y-140)/80)**2 < 1

@@ -141,20 +141,24 @@ def svd(rng,t,e,rho,lam=None,rank=None,inverse=False):
 def newton(rng,t,e,method,initial):
     x=np.linspace(0,1,20)
     y=np.exp(.6*x)+rng.normal(0,.05,len(x))
-    w=initial;rows=[]
-    for i in range(t+1):
+    w=initial;full_rows=[];frames=[]
+    for i in range(11):
         a=np.exp(w*x)
         r=a-y
         j=x*a
         g=r@j
         h=j@j+method*(r@(x*j))
-        rows.append([i,w,.5*r@r,g,h])
+        full_rows.append([i,w,.5*r@r,g,h])
+        frames.append((w,a,r))
         next_w=float(np.clip(w-g/h,-5,5)) if abs(h)>1e-10 else w
-        done=abs(next_w-w)<1e-7
-        if done or i==t:break
+        if abs(next_w-w)<1e-7 or i==10:break
         w=next_w
+    limit=len(full_rows)-1
+    step=min(t,limit)
+    w,a,r=frames[step]
+    rows=full_rows[:step+1]
     return scene('Аппроксимация экспоненты','У Гаусса — Ньютона отброшено слагаемое кривизны, зависящее от остатка. Вес ограничен интервалом [−5, 5].',
-        r'w^+=w-\frac{J^\top r}{H}',{'w':w,'RSS':r@r,'Q':.5*r@r},['Шаг','w','Q','g','H'],rows,activeRow=i,stepLimit=i if done else 10,points=np.c_[x,y,np.zeros(len(x))],lines=[curve('exp(wx)',x,a)])
+        r'w^+=w-\frac{J^\top r}{H}',{'w':w,'RSS':r@r,'Q':.5*r@r},['Шаг','w','Q','g','H'],rows,activeRow=step,stepLimit=limit,points=np.c_[x,y,np.zeros(len(x))],lines=[curve('exp(wx)',x,a)])
 
 
 @register('02.09',8,mode=('Метод',0,['LOWESS','Backfitting','Квантиль','Медиана','Окно с исключением (LOO)']),h=('Окно',.85,.2,2,.05),q=('Квантиль',.8,.1,.9,.05),out=('Добавить выброс',3,0,6,.1))
@@ -241,16 +245,21 @@ def irls(rng,t,e,ridge):
     x=np.linspace(-3,3,32)
     y=(rng.random(len(x))<expit(x)).astype(int)
     w=0
-    rows=[]
-    for i in range(t+1):
+    full_rows=[];frames=[]
+    for i in range(9):
         p=expit(w*x)
         v=p*(1-p)
-        rows.append([i,w,v.mean(),sum(np.logaddexp(0,w*x)-w*x*y)+ridge*w*w/2])
-        step=((y-p)@x-ridge*w)/(v@(x*x)+ridge)
-        if abs(step)<1e-7 or i==t:break
-        w+=step
+        full_rows.append([i,w,v.mean(),sum(np.logaddexp(0,w*x)-w*x*y)+ridge*w*w/2])
+        frames.append((w,p,v))
+        step_w=((y-p)@x-ridge*w)/(v@(x*x)+ridge)
+        if abs(step_w)<1e-7 or i==8:break
+        w+=step_w
+    limit=len(full_rows)-1
+    step=min(t,limit)
+    w,p,v=frames[step]
+    rows=full_rows[:step+1]
     return scene('Логит и меняющиеся веса','Свободный член равен нулю. Точки показывают метки. Ближе к p = 0,5 вес v растёт. В таблице шагов указана сумма потерь со штрафом. Останавливаемся при |Δw| < 10⁻⁷ или на восьмом шаге.',
-       r'v_i=p_i(1-p_i)',{'w':w,'Средний вес':v.mean()},['Шаг','w','Средний вес','Цель'],rows,activeRow=i,stepLimit=i if abs(step)<1e-7 else 8,points=np.c_[x,y,y],lines=[curve('Вероятность p',x,p),curve('Вес v',x,v)],
+       r'v_i=p_i(1-p_i)',{'w':w,'Средний вес':v.mean()},['Шаг','w','Средний вес','Цель'],rows,activeRow=step,stepLimit=limit,points=np.c_[x,y,y],lines=[curve('Вероятность p',x,p),curve('Вес v',x,v)],
        historyTable=dict(title='Текущее приближение по объектам',columns=['x','y','s','p','Вес v','Рабочий ответ z'],rows=np.c_[x,y,w*x,p,v,w*x+(y-p)/v],active=15))
 
 

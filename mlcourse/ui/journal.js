@@ -233,15 +233,17 @@ document.addEventListener('visibilitychange',()=>{
 })
 window.addEventListener('pageshow',e=>{if(e.persisted)enter(location.hash||'#home')})
 window.addEventListener('pagehide',()=>{leave();void flush(true)})
-window.addEventListener('beforeprint',()=>{account();printing=true;printStart=performance.now();note('print',{opened:true})})
+export function beginPrint(){account();if(!printing)printStart=performance.now();printing=true}
+export function finishPrint(){if(printing){account();printing=false;printEnd=performance.now()}}
+window.addEventListener('beforeprint',()=>{account();if(!printing)printStart=performance.now();printing=true;note('print',{opened:true})})
 window.addEventListener('afterprint',()=>{account();printing=false;printEnd=performance.now();note('print',{opened:false,ms:Math.round(printEnd-printStart)})})
 setInterval(()=>{
  const now=performance.now(),lag=now-tick-1000
  tick=now
- if(lag>2000&&!document.hidden)note('freeze',{ms:Math.round(lag),control:lastControl,printing:printing||printEnd>0&&now-printEnd<1500})
+ if(lag>2000&&!document.hidden)note('freeze',{ms:Math.round(lag),control:lastControl,printing:printing||printEnd>0&&now-printEnd<5000})
 },1000)
 try{
- new PerformanceObserver(list=>{for(const t of list.getEntries())if(t.duration>1000)note('longtask',{ms:Math.round(t.duration),control:lastControl,printing:printing||printEnd>0&&t.startTime<=printEnd&&t.startTime+t.duration>=printStart})}).observe({type:'longtask',buffered:true})
+ new PerformanceObserver(list=>{for(const t of list.getEntries())if(t.duration>1000)note('longtask',{ms:Math.round(t.duration),control:lastControl,printing:printing||printEnd>0&&t.startTime<=printEnd+5000&&t.startTime+t.duration>=printStart})}).observe({type:'longtask',buffered:true})
 }catch{}
 setInterval(()=>{if(route&&!document.hidden)note('beat',{visible:true})},30000)
 setInterval(()=>{void flush(false,true)},5000)

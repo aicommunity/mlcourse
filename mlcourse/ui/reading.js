@@ -363,12 +363,10 @@ export function bindFigureDrag(host,move){
  }
  host.onpointermove=e=>{
    if(pointer!==e.pointerId)return
-   const rect=host.querySelector('svg')?.getBoundingClientRect()
-   if(!rect||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return end(e)
    move(e)
  }
  host.onpointerup=e=>end(e,true)
- host.onpointercancel=host.onpointerleave=end
+ host.onpointercancel=end
 }
 
 function renderBody(name,spec){

@@ -18,7 +18,8 @@ def test_retake_decisions():
     actual = inventory()
     validate(actual,'working')
     assert versions['0.0.4'] == current
-    assert versions['working'] == versions[__version__] == versions['0.0.4']
+    assert versions['0.0.5'] == versions['0.0.4']
+    assert versions['working'] == versions[__version__] == versions['0.0.5']
     for change in (['unexpected','topic'],[actual['01.02'][0],'new-topic']):
         with pytest.raises(ValueError,match=r'01\.02'):
             validate({**actual,'01.02':change},'working')

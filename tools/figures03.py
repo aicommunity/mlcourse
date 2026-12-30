@@ -101,7 +101,7 @@ def margin_geometry():
         f'<rect x="18" y="12" width="405" height="240" rx="8" fill="#fff" stroke="{LINE}"/>',
         poly([(18, 12), (366, 12), (55, 252), (18, 252)], 'none', 0, fill=SKY, close=True, opacity=0.7),
         f'<line x1="55" y1="240" x2="366" y2="12" stroke="{INK}" stroke-width="2.3"/>',
-        text(135, 34, 'класс +1 (s > 0)', 12, GREEN, 'start', '600'),
+        text(30, 34, 'класс +1 (s > 0)', 12, GREEN, 'start', '600'),
         text(406, 240, 'класс −1 (s < 0)', 12, ORANGE, 'end', '600'),
         text(318, 72, 's(x) = 0', 12, INK, 'start', '600'),
     ]
@@ -117,8 +117,8 @@ def margin_geometry():
     b.append(poly([ra1, ra2, ra3], MUTED, 1.2))
 
     # Sample 1: correct +1 point (up-left of line)
-    q1_proj = 0.28 * p1 + 0.72 * p2
-    q1 = q1_proj + 72 * n_plus
+    q1_proj = 0.34 * p1 + 0.66 * p2
+    q1 = q1_proj + 56 * n_plus
     b.append(f'<line x1="{q1[0]:.1f}" y1="{q1[1]:.1f}" x2="{q1_proj[0]:.1f}" y2="{q1_proj[1]:.1f}" stroke="{GREEN}" stroke-dasharray="4 3" stroke-width="1.5"/>')
     b.append(f'<circle cx="{q1[0]:.1f}" cy="{q1[1]:.1f}" r="5" fill="{GREEN}"/>')
     b.append(f'<circle cx="{q1_proj[0]:.1f}" cy="{q1_proj[1]:.1f}" r="3" fill="{INK}"/>')

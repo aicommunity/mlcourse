@@ -565,6 +565,18 @@ function patchCartesianWrap(wrap,parts){
  return true
 }
 
+function axisDec(span){
+ const s=Math.abs(span)
+ if(!Number.isFinite(s)||s<=0||s<1e-3)return null
+ return Math.max(0,Math.min(4,Math.ceil(-Math.log10(s))+2))
+}
+function fmtCoord(v,dec){
+ if(v==null||!Number.isFinite(v))return num(v)
+ if(dec===null)return num(+v.toPrecision(4))
+ const fixed=v.toFixed(dec)
+ return (Number(fixed)===0?(0).toFixed(dec):fixed).replace('.',',')
+}
+
 function attachCrosshair(wrap){
  if(wrap._hasCrosshair)return
  wrap._hasCrosshair=true
@@ -604,7 +616,10 @@ function attachCrosshair(wrap){
    if(cv){cv.removeAttribute('hidden');cv.setAttribute('x1',u.x);cv.setAttribute('x2',u.x);cv.setAttribute('y1',top);cv.setAttribute('y2',bottom)}
    if(ch){ch.removeAttribute('hidden');ch.setAttribute('x1',left);ch.setAttribute('x2',right);ch.setAttribute('y1',u.y);ch.setAttribute('y2',u.y)}
    const origin=point?'Точка':'Курсор'
-   const rows=[`<div class="tip-coord">${origin} · x = ${num(point?dx:+dx.toPrecision(4))}, y = ${num(point?dy:+dy.toPrecision(4))}</div>`]
+   const sx=Math.abs(x1-x0),sy=Math.abs(y1-y0)
+   let xDec=axisDec(sx),yDec=axisDec(sy)
+   if(xDec!==null&&yDec!==null&&sx>0&&sy>0&&Math.max(sx,sy)/Math.min(sx,sy)<=5)xDec=yDec=Math.max(xDec,yDec)
+   const rows=[`<div class="tip-coord">${origin} · x = ${point?num(dx):fmtCoord(dx,xDec)}, y = ${point?num(dy):fmtCoord(dy,yDec)}</div>`]
    let dotHtml=''
    curves.forEach((l,i)=>{
      if(!l.label||!l.xy||l.xy.length<2||l.dashed)return
@@ -628,7 +643,7 @@ function attachCrosshair(wrap){
        if(py>=top-4&&py<=bottom+4){
          dotHtml+=`<circle cx="${u.x}" cy="${py}" r="3.8" fill="${c}" stroke="white" stroke-width="1.3"/>`
        }
-       rows.push(`<div class="tip-row"><i style="background:${c}"></i><span>${esc(l.label)}</span><strong>${num(+bestY.toPrecision(4))}</strong></div>`)
+       rows.push(`<div class="tip-row"><i style="background:${c}"></i><span>${esc(l.label)}</span><strong>${fmtCoord(bestY,yDec)}</strong></div>`)
      }
    })
    if(cdots)cdots.innerHTML=dotHtml
