@@ -304,11 +304,15 @@ class Session:
                 p.mouse.down()
                 if event == 'leave':
                     move(1.05, .8)
+                    expect(self.loc('.mini .dragging')).to_have_count(1)
+                    p.mouse.up()
+                    expect(self.loc('.mini .dragging')).to_have_count(0)
+                    assert not p.evaluate('getSelection().toString()')
                 else:
                     self.loc('.mini .picture').first.evaluate("""e=>e.dispatchEvent(
                         new PointerEvent('pointercancel',{pointerId:e.testPointerId,bubbles:true}))""")
-                expect(self.loc('.mini .dragging')).to_have_count(0)
-                p.mouse.up()
+                    expect(self.loc('.mini .dragging')).to_have_count(0)
+                    p.mouse.up()
             slider.press('Home')
             initial = slider.input_value()
             slider.press('ArrowRight')

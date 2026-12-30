@@ -289,20 +289,20 @@ import pathlib,sys
 from mlcourse import __version__, __file__
 from mlcourse.server import Service
 assert pathlib.Path(__file__).resolve().is_relative_to(pathlib.Path.cwd())
-assert __version__ in ('0.0.1','0.0.2','0.0.3')
+assert __version__ in ('0.0.1','0.0.2','0.0.3','0.0.4')
 print(__version__)
 s=Service(pathlib.Path(sys.argv[1]))
 try:
     result=s.api('case_check',dict(name='robot2',answers={'q1':'5177','q2':'0'}))
     assert result['passed']
-    answers={'q1':'0.86','q2':'0','q3':'0.72'} if __version__=='0.0.3' else {'q1':'0.85','q2':'0'}
+    answers={'q1':'0.85','q2':'0'} if __version__ in ('0.0.1','0.0.2') else {'q1':'0.86','q2':'0','q3':'0.72'}
     assert s.api('case_check',dict(name='robot24',answers=answers))['passed']
     assert s.api('case_check',dict(name='meter',answers={'q1':'0','q2':'0'}))['passed']
 finally:
     s.jobs.close()
 """, str(home)], cwd=old, check=True, stdout=subprocess.PIPE, text=True)
         version = prepared.stdout.strip()
-        snapshots = version == "0.0.3"
+        snapshots = version not in ("0.0.1", "0.0.2")
         print("Prepared previous release", version, flush=True)
     with course(browser, home) as (ctx, url, service):
         db = service.store
